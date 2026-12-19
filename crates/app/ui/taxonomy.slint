@@ -1,0 +1,268 @@
+// nhentai-style Taxonomy Directory View (Tags, Artists, Groups, Parodies, Characters, Languages, Categories)
+
+import { Tokens, TagChipData, TaxonomyRowData } from "tokens.slint";
+import { BackIcon, SearchIcon } from "icons.slint";
+import { ListView } from "std-widgets.slint";
+
+component CategoryTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 36px;
+    border-radius: Tokens.radius-sm;
+    background: active ? Tokens.accent : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+    border-width: 1px;
+    border-color: active ? Tokens.accent : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: root.label;
+            color: active ? #FFFFFF : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// nhentai two-tone capsule: [ Label | Count ]
+component TaxonomyCard inherits Rectangle {
+    in property <TagChipData> tag;
+    callback picked(string, string);
+
+    height: 40px;
+    border-radius: Tokens.radius-sm;
+    background: !tag.valid ? transparent : (ta.has-hover ? Tokens.bg-hover : tag.bg-color);
+    border-width: tag.valid ? 1px : 0px;
+    border-color: ta.has-hover ? Tokens.accent : Tokens.border;
+    clip: true;
+
+    if tag.valid : HorizontalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                Text {
+                    text: root.tag.label;
+                    color: root.tag.fg-color;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-md;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 62px;
+            background: Tokens.pill-count-bg;
+            Text {
+                text: root.tag.count;
+                color: Tokens.text-secondary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.tag.valid;
+        mouse-cursor: root.tag.valid ? pointer : default;
+        clicked => {
+            if (root.tag.valid) {
+                root.picked(root.tag.namespace, root.tag.name);
+            }
+        }
+    }
+}
+
+export component TaxonomyView inherits Rectangle {
+    in property <int> active-category: 0; // 0=Tags,1=Artists,2=Groups,3=Parodies,4=Characters,5=Languages,6=Categories
+    in property <int> sort-mode: 0;       // 0=Popular, 1=Alpha
+    in-out property <string> filter-text: "";
+    in property <int> total-items: 0;
+    in property <[TaxonomyRowData]> rows;
+
+    callback go-back();
+    callback select-category(int);
+    callback set-sort-mode(int);
+    callback filter-changed(string);
+    callback tag-selected(string, string);
+
+    background: Tokens.bg-window;
+
+    VerticalLayout {
+        // Fixed-height Header
+        Rectangle {
+            height: 58px;
+            background: Tokens.bg-sidebar;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                Rectangle {
+                    width: 110px;
+                    height: 36px;
+                    y: 11px;
+                    border-radius: Tokens.radius-sm;
+                    background: back-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        spacing: 6px;
+                        BackIcon { y: 10px; }
+                        Text {
+                            text: "返回書庫";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    back-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.go-back(); }
+                    }
+                }
+
+                Text {
+                    text: "標籤分類總覽";
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                // Filter box
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    y: 11px;
+                    background: Tokens.bg-input;
+                    border-radius: Tokens.radius-md;
+                    border-width: 1px;
+                    border-color: flt-in.has-focus ? Tokens.accent : Tokens.border;
+
+                    SearchIcon { x: 10px; y: 10px; }
+
+                    if root.filter-text == "" : Text {
+                        x: 34px;
+                        text: "過濾英文標籤或中文翻譯...";
+                        color: Tokens.text-muted;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        vertical-alignment: center;
+                    }
+
+                    flt-in := TextInput {
+                        x: 34px;
+                        width: parent.width - 44px;
+                        height: parent.height;
+                        text <=> root.filter-text;
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-md;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                        edited => { root.filter-changed(self.text); }
+                    }
+                }
+
+                // Sort toggles (Popular vs A-Z)
+                HorizontalLayout {
+                    spacing: 6px;
+                    y: 11px;
+                    height: 36px;
+                    CategoryTab { label: "熱門數量"; active: root.sort-mode == 0; clicked => { root.set-sort-mode(0); } }
+                    CategoryTab { label: "字母 A-Z"; active: root.sort-mode == 1; clicked => { root.set-sort-mode(1); } }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Tokens.border; }
+
+        // nhentai Category Tab Bar
+        Rectangle {
+            height: 52px;
+            background: Tokens.bg-surface;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                alignment: start;
+
+                CategoryTab { y: 8px; label: "標籤 Tags"; active: root.active-category == 0; clicked => { root.select-category(0); } }
+                CategoryTab { y: 8px; label: "作者 Artists"; active: root.active-category == 1; clicked => { root.select-category(1); } }
+                CategoryTab { y: 8px; label: "社團 Groups"; active: root.active-category == 2; clicked => { root.select-category(2); } }
+                CategoryTab { y: 8px; label: "原作 Parodies"; active: root.active-category == 3; clicked => { root.select-category(3); } }
+                CategoryTab { y: 8px; label: "角色 Characters"; active: root.active-category == 4; clicked => { root.select-category(4); } }
+                CategoryTab { y: 8px; label: "語言 Languages"; active: root.active-category == 5; clicked => { root.select-category(5); } }
+                CategoryTab { y: 8px; label: "分類 Categories"; active: root.active-category == 6; clicked => { root.select-category(6); } }
+
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "共 " + root.total-items + " 個條目";
+                    color: Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Tokens.border; }
+
+        if root.rows.length == 0 : Rectangle {
+            vertical-stretch: 1;
+            Text {
+                text: "此分類目前尚無標籤資料，請先執行「智能補全」或「離線秒配」匯入元數據。";
+                color: Tokens.text-secondary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-lg;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.rows.length > 0 : ListView {
+            vertical-stretch: 1;
+            for row in root.rows : Rectangle {
+                height: 52px;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 12px;
+
+                    TaxonomyCard { horizontal-stretch: 1; tag: row.t0; picked(ns, n) => { root.tag-selected(ns, n); } }
+                    TaxonomyCard { horizontal-stretch: 1; tag: row.t1; picked(ns, n) => { root.tag-selected(ns, n); } }
+                    TaxonomyCard { horizontal-stretch: 1; tag: row.t2; picked(ns, n) => { root.tag-selected(ns, n); } }
+                    TaxonomyCard { horizontal-stretch: 1; tag: row.t3; picked(ns, n) => { root.tag-selected(ns, n); } }
+                }
+            }
+        }
+    }
+}

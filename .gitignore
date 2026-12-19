@@ -1,0 +1,15 @@
+/target
+/data
+**/*.rs.bk
+*.pdb
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+crash.log
+batch_match.log
+thumbs/
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

@@ -1,0 +1,172 @@
+// Pure Dark Eye-Care Design Tokens & Shared Data Models for DoujinVault
+// Tuned for comfortable long-session CJK readability (high contrast, larger crisp fonts).
+
+export global Tokens {
+    // Background hierarchy
+    out property <color> bg-window: #121215;
+    out property <color> bg-sidebar: #16161B;
+    out property <color> bg-surface: #1D1D23;
+    out property <color> bg-hover: #272731;
+    out property <color> bg-input: #141419;
+    out property <color> border: #30303B;
+    out property <color> bg-reader: #0A0A0C;
+    out property <color> pill-count-bg: #14141A;
+    out property <color> warn-bg: #312316;
+    out property <color> warn-border: #D98A3A;
+    out property <color> warn-fg: #F5C07B;
+
+    // Text & Accent (high legibility on dark surfaces to reduce eye fatigue)
+    out property <color> text-primary: #F2F2F7;
+    out property <color> text-secondary: #C4C4D4;
+    out property <color> text-muted: #9292A6;
+    out property <color> accent: #E04868;
+    out property <color> accent-hover: #EC5C7B;
+    out property <color> accent-soft: #E0486838;
+    out property <color> star-gold: #F0BE59;
+
+    // Namespace Tag Capsule Palette (nhentai-inspired two-tone legible pills)
+    out property <color> tag-parody-bg: #322A4D;
+    out property <color> tag-parody-fg: #D4C8FF;
+    out property <color> tag-character-bg: #1E3B46;
+    out property <color> tag-character-fg: #9EE4F5;
+    out property <color> tag-female-bg: #4A2538;
+    out property <color> tag-female-fg: #F9B8CE;
+    out property <color> tag-male-bg: #1F3550;
+    out property <color> tag-male-fg: #A3CEF9;
+    out property <color> tag-artist-bg: #4A3220;
+    out property <color> tag-artist-fg: #F7C391;
+    out property <color> tag-group-bg: #473A1F;
+    out property <color> tag-group-fg: #F2DA8C;
+    out property <color> tag-language-bg: #1E4130;
+    out property <color> tag-language-fg: #9AE6BC;
+    out property <color> tag-other-bg: #31313D;
+    out property <color> tag-other-fg: #DDDDE8;
+
+    // Typography: full-width Microsoft JhengHei (NOT compressed UI variant) + generous sizes
+    out property <string> font-family: "Microsoft JhengHei";
+    out property <length> font-xs: 12px;
+    out property <length> font-sm: 13.5px;
+    out property <length> font-md: 14.5px;
+    out property <length> font-lg: 16px;
+    out property <length> font-xl: 22px;
+
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
+}
+
+export struct BookCardData {
+    valid: bool,
+    id: int,
+    title: string,
+    format-badge: string,
+    language-badge: string,
+    page-count: int,
+    rating: int,
+    progress-ratio: float,
+    is-favorited: bool,
+    cover: image,
+}
+
+export struct GridRowData {
+    row-index: int,
+    c0: BookCardData,
+    c1: BookCardData,
+    c2: BookCardData,
+    c3: BookCardData,
+    c4: BookCardData,
+    c5: BookCardData,
+    c6: BookCardData,
+}
+
+export struct TagChipData {
+    valid: bool,
+    namespace: string,
+    name: string,
+    label: string,
+    bg-color: color,
+    fg-color: color,
+    count: int,
+}
+
+export struct TagRowData {
+    tags: [TagChipData],
+}
+
+export struct TagGroupData {
+    group-label: string,
+    rows: [TagRowData],
+}
+
+export struct TaxonomyRowData {
+    row-index: int,
+    t0: TagChipData,
+    t1: TagChipData,
+    t2: TagChipData,
+    t3: TagChipData,
+}
+
+export struct CollectionItem {
+    id: int,
+    name: string,
+    count: int,
+    contains-book: bool,
+}
+
+export struct CollectionRowData {
+    items: [CollectionItem],
+}
+
+export struct AutocompleteItem {
+    namespace: string,
+    name: string,
+    display-label: string,
+    query-token: string,
+    count: int,
+}
+
+export struct PageThumbSlot {
+    valid: bool,
+    page-index: int,
+    page-label: string,
+    thumb: image,
+}
+
+export struct PageThumbRow {
+    row-index: int,
+    s0: PageThumbSlot,
+    s1: PageThumbSlot,
+    s2: PageThumbSlot,
+    s3: PageThumbSlot,
+    s4: PageThumbSlot,
+    s5: PageThumbSlot,
+}
+
+export struct CandidateItem {
+    index: int,
+    source-name: string,
+    confidence: int,
+    title: string,
+    title-jp: string,
+    page-count: int,
+    source-url: string,
+    tag-preview: string,
+}
+
+export struct LibraryRootItem {
+    id: int,
+    path: string,
+}
+
+export struct CustomSourceItem {
+    id: int,
+    name: string,
+    url-template: string,
+    api-key: string,
+}
+
+export struct StripPageItem {
+    page-index: int,
+    img: image,
+    aspect-ratio: float,
+}

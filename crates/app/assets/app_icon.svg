@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0.12" y1="0.04" x2="0.88" y2="0.96">
+      <stop offset="0%" stop-color="#24242E"/>
+      <stop offset="100%" stop-color="#101016"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="75%" cy="76%" r="56%">
+      <stop offset="0%" stop-color="#ED2553" stop-opacity="0.17"/>
+      <stop offset="100%" stop-color="#ED2553" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0.1" y1="0.08" x2="0.9" y2="0.92">
+      <stop offset="0%" stop-color="#52526A" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ED2553" stop-opacity="0.65"/>
+    </linearGradient>
+    <linearGradient id="whiteGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FDFDFF"/>
+      <stop offset="100%" stop-color="#E4E4F0"/>
+    </linearGradient>
+    <linearGradient id="crimsonGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF3E6C"/>
+      <stop offset="100%" stop-color="#E01848"/>
+    </linearGradient>
+    <linearGradient id="ribbonGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF3A68"/>
+      <stop offset="100%" stop-color="#D61846"/>
+    </linearGradient>
+    <clipPath id="tileClip">
+      <rect x="10" y="10" width="236" height="236" rx="54" ry="54"/>
+    </clipPath>
+  </defs>
+
+  <rect x="10" y="10" width="236" height="236" rx="54" ry="54" fill="url(#bg)"/>
+  <g clip-path="url(#tileClip)">
+    <rect x="10" y="10" width="236" height="236" fill="url(#glow)"/>
+    <polygon points="182,10 208,10 208,49 195,39 182,49" fill="url(#ribbonGrad)"/>
+  </g>
+  <rect x="10" y="10" width="236" height="236" rx="54" ry="54" fill="none" stroke="url(#rim)" stroke-width="3.5"/>
+
+  <g transform="translate(128,134) skewX(-5.43) translate(-128,-134)">
+    <!-- Bold White Geometric D with nhentai chamfer -->
+    <path fill-rule="evenodd" fill="url(#whiteGrad)"
+          d="M 55 74 L 82 74 C 114 74 130 96 130 134 C 130 172 114 194 82 194 L 40 194 L 40 89 Z
+             M 68 101 L 81 101 C 98 101 103 113 103 134 C 103 155 98 167 81 167 L 68 167 Z"/>
+    <!-- Crimson Vault Gem -->
+    <polygon points="84,122.5 93.9,134 84,145.5 74.1,134" fill="url(#crimsonGrad)"/>
+    <!-- Bold nhentai Crimson V -->
+    <polygon points="127,74 158,74 173,149 189,74 219,74 187,194 159,194" fill="url(#crimsonGrad)"/>
+  </g>
+</svg>

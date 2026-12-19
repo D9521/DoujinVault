@@ -1,0 +1,188 @@
+// Pure vector Path icons (avoids Unicode glyph blank-box issues on Windows software renderer)
+
+export component SearchIcon inherits Rectangle {
+    in property <color> icon-color: #9A9AA8;
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+        commands: "M 11 4 A 7 7 0 1 0 11 18 A 7 7 0 1 0 11 4 Z M 16.5 16.5 L 21 21";
+    }
+}
+
+export component RefreshIcon inherits Rectangle {
+    in property <color> icon-color: #EAEAF0;
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+        commands: "M 20 12 A 8 8 0 1 1 17.6 6.3 M 20 4 L 20 9 L 15 9";
+    }
+}
+
+export component SettingsIcon inherits Rectangle {
+    in property <color> icon-color: #EAEAF0;
+    width: 16px;
+    height: 16px;
+    // Closed-contour 6-tooth mechanical gear cog + central bore (never mistaken for a sun)
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 1.8px;
+        commands: "M 10.0 5.1 L 9.8 2.0 L 14.2 2.0 L 14.0 5.1 L 17.0 6.8 L 19.6 5.2 L 21.8 9.0 L 19.0 10.3 L 19.0 13.7 L 21.8 15.0 L 19.6 18.8 L 17.0 17.2 L 14.0 18.9 L 14.2 22.0 L 9.8 22.0 L 10.0 18.9 L 7.0 17.2 L 4.4 18.8 L 2.2 15.0 L 5.0 13.7 L 5.0 10.3 L 2.2 9.0 L 4.4 5.2 L 7.0 6.8 Z M 12 8.8 A 3.2 3.2 0 1 0 12 15.2 A 3.2 3.2 0 1 0 12 8.8 Z";
+    }
+}
+
+export component HeartIcon inherits Rectangle {
+    in property <bool> filled: false;
+    in property <color> icon-color: #E04868;
+    in property <color> outline-color: #EAEAF0;
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.filled ? root.icon-color : transparent;
+        stroke: root.filled ? root.icon-color : root.outline-color;
+        stroke-width: 2px;
+        commands: "M 12 20.5 L 4.5 13 C 2.2 10.7 2.2 7 4.5 4.8 C 6.6 2.8 9.9 3 12 5.4 C 14.1 3 17.4 2.8 19.5 4.8 C 21.8 7 21.8 10.7 19.5 13 Z";
+    }
+}
+
+export component StarIcon inherits Rectangle {
+    in property <bool> filled: false;
+    in property <color> fill-color: #E5B454;
+    in property <color> empty-color: #565666;
+    width: 18px;
+    height: 18px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.filled ? root.fill-color : transparent;
+        stroke: root.filled ? root.fill-color : root.empty-color;
+        stroke-width: 1.8px;
+        commands: "M 12 2.5 L 14.9 8.4 L 21.4 9.3 L 16.7 13.9 L 17.8 20.4 L 12 17.3 L 6.2 20.4 L 7.3 13.9 L 2.6 9.3 L 9.1 8.4 Z";
+    }
+}
+
+export component BackIcon inherits Rectangle {
+    in property <color> icon-color: #EAEAF0;
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2.2px;
+        commands: "M 15 5 L 8 12 L 15 19";
+    }
+}
+
+export component MenuIcon inherits Rectangle {
+    in property <color> icon-color: #EAEAF0;
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+        commands: "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18";
+    }
+}
+
+export component FolderIcon inherits Rectangle {
+    in property <color> icon-color: #9A9AA8;
+    width: 15px;
+    height: 15px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+        commands: "M 3 6 L 9 6 L 11 8 L 21 8 L 21 19 L 3 19 Z";
+    }
+}
+
+export component CloseIcon inherits Rectangle {
+    in property <color> icon-color: #9A9AA8;
+    width: 14px;
+    height: 14px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2.2px;
+        commands: "M 5 5 L 19 19 M 19 5 L 5 19";
+    }
+}
+
+export component ChevronDownIcon inherits Rectangle {
+    in property <color> icon-color: #C4C4D4;
+    width: 12px;
+    height: 12px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2.4px;
+        commands: "M 6 9 L 12 15 L 18 9";
+    }
+}
+
+export component ExternalLinkIcon inherits Rectangle {
+    in property <color> icon-color: #EAEAF0;
+    width: 14px;
+    height: 14px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+        commands: "M 14 4 L 20 4 L 20 10 M 10 14 L 20 4 M 18 14 L 18 20 L 4 20 L 4 6 L 10 6";
+    }
+}
+
+export component CopyIcon inherits Rectangle {
+    in property <color> icon-color: #EAEAF0;
+    width: 14px;
+    height: 14px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+        commands: "M 9 9 L 20 9 L 20 20 L 9 20 Z M 5 15 L 4 15 L 4 4 L 15 4 L 15 5";
+    }
+}

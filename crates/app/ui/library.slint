@@ -1,0 +1,1352 @@
+// View A: nhentai-inspired Dark Library Home (Crisp Large CJK Typography + Clean Taxonomy Nav)
+
+import { Tokens, BookCardData, GridRowData, CollectionItem, AutocompleteItem, TagChipData } from "tokens.slint";
+import { SearchIcon, RefreshIcon, SettingsIcon, HeartIcon, MenuIcon, FolderIcon, CloseIcon, ChevronDownIcon } from "icons.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+
+component NavLink inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Tokens.radius-sm;
+    background: ta.has-hover ? Tokens.bg-hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            color: ta.has-hover ? #FFFFFF : Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-md;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component BookCard inherits Rectangle {
+    in property <BookCardData> data;
+    in property <int> card-density: 1; // 0=Compact, 1=Standard, 2=Spacious
+    in property <int> cover-fit: 0;    // 0=Cover, 1=Contain
+    callback open-book(int);
+    callback toggle-favorite(int);
+
+    property <bool> is-hovered: false;
+    property <length> cover-h: card-density == 0 ? 240px : (card-density == 2 ? 336px : 282px);
+    property <length> footer-h: card-density == 0 ? 70px : (card-density == 2 ? 84px : 78px);
+
+    height: root.cover-h + root.footer-h;
+    border-radius: Tokens.radius-md;
+    background: !data.valid ? transparent : (root.is-hovered ? Tokens.bg-hover : Tokens.bg-surface);
+    border-width: data.valid ? 1px : 0px;
+    border-color: root.is-hovered ? #424252 : Tokens.border;
+    clip: true;
+
+    if data.valid : VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        // Cover area
+        Rectangle {
+            height: root.cover-h;
+            background: #141419;
+            clip: true;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.data.cover;
+                image-fit: root.cover-fit == 1 ? ImageFit.contain : ImageFit.cover;
+            }
+
+            card-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-book(root.data.id); }
+                changed has-hover => { root.is-hovered = self.has-hover; }
+            }
+
+            // Top-left format badge + optional rating pill
+            HorizontalLayout {
+                x: 8px;
+                y: 8px;
+                height: 22px;
+                spacing: 4px;
+                Rectangle {
+                    width: 44px;
+                    height: 22px;
+                    border-radius: 4px;
+                    background: #0A0A0CD4;
+                    Text {
+                        text: root.data.format-badge;
+                        color: #E4E4EE;
+                        font-family: Tokens.font-family;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.data.rating > 0 : Rectangle {
+                    width: 34px;
+                    height: 22px;
+                    border-radius: 4px;
+                    background: #0A0A0CD8;
+                    Text {
+                        text: "★" + root.data.rating;
+                        color: Tokens.star-gold;
+                        font-family: Tokens.font-family;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Top-right favorite heart
+            Rectangle {
+                x: parent.width - 38px;
+                y: 8px;
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                opacity: (card-ta.has-hover || fav-ta.has-hover || root.data.is-favorited) ? 1.0 : 0.0;
+                background: fav-ta.has-hover ? #0A0A0CF0 : #0A0A0CB8;
+
+                HeartIcon {
+                    x: 7px;
+                    y: 7px;
+                    filled: root.data.is-favorited;
+                    icon-color: Tokens.accent;
+                    outline-color: #FFFFFF;
+                }
+
+                fav-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-favorite(root.data.id); }
+                }
+            }
+
+            // Bottom-left language badge
+            if root.data.language-badge != "" : Rectangle {
+                x: 8px;
+                y: parent.height - 28px;
+                width: 26px;
+                height: 22px;
+                border-radius: 4px;
+                background: #1E4130EB;
+                Text {
+                    text: root.data.language-badge;
+                    color: Tokens.tag-language-fg;
+                    font-family: Tokens.font-family;
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Bottom-right page count badge
+            Rectangle {
+                x: parent.width - 56px;
+                y: parent.height - 28px;
+                width: 48px;
+                height: 22px;
+                border-radius: 4px;
+                background: #0A0A0CD8;
+                Text {
+                    text: root.data.page-count + "P";
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Bottom 3px reading progress bar (visible when book has reading progress)
+            if root.data.progress-ratio > 0.0 : Rectangle {
+                x: 0px;
+                y: parent.height - 3px;
+                width: parent.width;
+                height: 3px;
+                background: #0A0A0CA0;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width * Math.min(1.0, root.data.progress-ratio);
+                    height: 3px;
+                    background: Tokens.accent;
+                }
+            }
+        }
+
+        // Spacious 2-line title footer (14px SemiBold for zero eye strain)
+        Rectangle {
+            height: root.footer-h;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-book(root.data.id); }
+            }
+            Text {
+                x: 10px;
+                y: 8px;
+                width: parent.width - 20px;
+                height: parent.height - 16px;
+                text: root.data.title;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-md;
+                font-weight: 600;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component SidebarRow inherits Rectangle {
+    in property <string> label;
+    in property <int> count: -1;
+    in property <bool> active: false;
+    in property <color> badge-color: Tokens.text-muted;
+    callback clicked();
+
+    height: 36px;
+    border-radius: Tokens.radius-sm;
+    background: active ? Tokens.accent-soft : (ta.has-hover ? Tokens.bg-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        Text {
+            text: root.label;
+            color: active ? Tokens.accent : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-md;
+            font-weight: active ? 700 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.count >= 0 : Text {
+            text: root.count;
+            color: active ? Tokens.accent : root.badge-color;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LibraryView inherits Rectangle {
+    in-out property <string> search-text;
+    in property <[AutocompleteItem]> autocomplete-items;
+    in-out property <bool> show-autocomplete: false;
+    in property <int> sort-order: 0;       // 0=Imported, 1=Title, 2=Pages, 3=Rating, 4=Recent
+    in property <int> active-scope: 0;     // 0=All, 1=Recent, 2=Unmatched, 3=Collection, 4=NotFoundOnNhentai
+    in property <int> active-collection-id: -1;
+    in-out property <bool> sidebar-open: true;
+
+    in property <int> total-books: 0;
+    in property <int> recent-books: 0;
+    in property <int> unmatched-books: 0;
+    in property <int> pending-unmatched-books: 0;
+    in property <int> not-found-books: 0;
+    in property <int> filtered-count: 0;
+    in property <bool> is-scanning: false;
+    in property <string> scan-status-text: "";
+    in property <bool> is-batch-matching: false;
+    in-out property <string> batch-match-text: "";
+    // 0 = running/info (amber), 1 = completed cleanly (green), 2 = warning/paused/error (amber-red)
+    in property <int> batch-status-kind: 0;
+    in property <bool> has-batch-log: false;
+
+    in property <[CollectionItem]> collections;
+    in property <[TagChipData]> popular-parodies;
+    in property <[TagChipData]> popular-artists;
+    in property <[TagChipData]> popular-languages;
+    in property <[GridRowData]> grid-rows;
+    in property <int> grid-columns: 5;
+    in property <int> card-density: 1;
+    in property <int> cover-fit: 0;
+
+    in-out property <bool> show-sort-menu: false;
+    in-out property <string> new-collection-name: "";
+    in-out property <bool> show-new-collection-box: false;
+    in-out property <int> renaming-collection-id: -1;
+    in-out property <string> rename-collection-text: "";
+    in-out property <int> deleting-collection-id: -1;
+
+    callback search-edited(string);
+    callback search-submitted(string);
+    callback autocomplete-selected(string);
+    callback set-sort-order(int);
+    callback reset-to-home();
+    callback set-scope(int, int);
+    callback open-taxonomy(int);
+    callback open-random-book();
+    callback trigger-scan();
+    callback toggle-batch-match();
+    callback batch-match-not-found();
+    callback retry-smart-match-not-found();
+    callback dismiss-batch-status();
+    callback open-batch-log();
+    callback copy-batch-status();
+    callback open-settings();
+    callback open-book(int);
+    callback toggle-favorite(int);
+    callback create-collection(string);
+    callback rename-collection(int, string);
+    callback delete-collection(int);
+    callback quick-tag-clicked(string, string);
+    callback grid-width-changed(int);
+
+    public function dismiss-popups() -> bool {
+        if (root.show-autocomplete || root.show-sort-menu || root.deleting-collection-id >= 0 || root.renaming-collection-id >= 0) {
+            root.show-autocomplete = false;
+            root.show-sort-menu = false;
+            root.deleting-collection-id = -1;
+            root.renaming-collection-id = -1;
+            return true;
+        }
+        return false;
+    }
+
+    background: Tokens.bg-window;
+
+    VerticalLayout {
+        // ── Fixed-height nhentai-style Top Navigation Bar ────────────────────
+        Rectangle {
+            height: 58px;
+            background: Tokens.bg-sidebar;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    y: 12px;
+                    border-radius: Tokens.radius-sm;
+                    background: menu-ta.has-hover ? Tokens.bg-hover : transparent;
+                    MenuIcon { x: 9px; y: 9px; }
+                    menu-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.sidebar-open = !root.sidebar-open; }
+                    }
+                }
+
+                // Clickable Brand Logo -> reset filters & return to All Books Home
+                Rectangle {
+                    height: 36px;
+                    y: 11px;
+                    border-radius: Tokens.radius-sm;
+                    background: logo-ta.has-hover ? Tokens.bg-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Image {
+                            width: 24px;
+                            height: 24px;
+                            y: 6px;
+                            source: @image-url("../assets/app_icon.png");
+                            image-fit: contain;
+                        }
+                        Text {
+                            text: "DoujinVault";
+                            color: Tokens.accent;
+                            font-family: Tokens.font-family;
+                            font-size: 19px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    logo-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-autocomplete = false;
+                            root.show-sort-menu = false;
+                            root.reset-to-home();
+                        }
+                    }
+                }
+
+                // Unified Search Input with explicit Clear & Search buttons
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 38px;
+                    y: 10px;
+                    background: Tokens.bg-input;
+                    border-radius: Tokens.radius-md;
+                    border-width: 1px;
+                    border-color: search-input.has-focus ? Tokens.accent : Tokens.border;
+
+                    SearchIcon { x: 10px; y: 11px; }
+
+                    if root.search-text == "" : Text {
+                        x: 34px;
+                        width: parent.width - 102px;
+                        text: "搜尋標題、作者、標籤（支援 artist:名稱 female:眼鏡 -排除詞）";
+                        color: Tokens.text-muted;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    search-input := TextInput {
+                        x: 34px;
+                        width: parent.width - (root.search-text != "" ? 116px : 90px);
+                        height: parent.height;
+                        text <=> root.search-text;
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-md;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                        edited => {
+                            root.show-sort-menu = false;
+                            root.show-autocomplete = self.text != "";
+                            root.search-edited(self.text);
+                        }
+                        accepted => {
+                            root.show-autocomplete = false;
+                            root.search-submitted(self.text);
+                        }
+                    }
+
+                    if root.search-text != "" : Rectangle {
+                        x: parent.width - 80px;
+                        y: 7px;
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: clr-ta.has-hover ? Tokens.bg-hover : transparent;
+                        CloseIcon { x: 5px; y: 5px; }
+                        clr-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.search-text = "";
+                                root.show-autocomplete = false;
+                                root.search-submitted("");
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        x: parent.width - 52px;
+                        y: 5px;
+                        width: 46px;
+                        height: 28px;
+                        border-radius: Tokens.radius-sm;
+                        background: go-search-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        Text {
+                            text: "搜尋";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        go-search-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.show-autocomplete = false;
+                                root.search-submitted(root.search-text);
+                            }
+                        }
+                    }
+                }
+
+                // nhentai-style Top Taxonomy Navigation Links
+                HorizontalLayout {
+                    y: 12px;
+                    height: 34px;
+                    spacing: 2px;
+                    NavLink { label: "隨機"; clicked => { root.open-random-book(); } }
+                    NavLink { label: "標籤"; clicked => { root.open-taxonomy(0); } }
+                    NavLink { label: "作者"; clicked => { root.open-taxonomy(1); } }
+                    NavLink { label: "社團"; clicked => { root.open-taxonomy(2); } }
+                    NavLink { label: "原作"; clicked => { root.open-taxonomy(3); } }
+                    NavLink { label: "角色"; clicked => { root.open-taxonomy(4); } }
+                }
+
+                // Sort Dropdown Trigger Button (direct selection instead of 1-way cycling)
+                Rectangle {
+                    width: 132px;
+                    height: 36px;
+                    y: 11px;
+                    border-radius: Tokens.radius-sm;
+                    background: root.show-sort-menu || sort-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: root.show-sort-menu ? Tokens.accent : Tokens.border;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 4px;
+                        Text {
+                            text: root.sort-order == 0 ? "排序: 最近匯入"
+                                : root.sort-order == 1 ? "排序: 標題"
+                                : root.sort-order == 2 ? "排序: 頁數"
+                                : root.sort-order == 3 ? "排序: 評分"
+                                : "排序: 最近閱讀";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        ChevronDownIcon { y: 12px; }
+                    }
+                    sort-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-autocomplete = false;
+                            root.show-sort-menu = !root.show-sort-menu;
+                        }
+                    }
+                }
+
+                // Scan Library Button
+                Rectangle {
+                    width: 112px;
+                    height: 36px;
+                    y: 11px;
+                    border-radius: Tokens.radius-sm;
+                    background: root.is-scanning ? Tokens.bg-hover : (scan-ta.has-hover ? Tokens.accent-hover : Tokens.accent);
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        RefreshIcon { y: 10px; icon-color: #FFFFFF; }
+                        Text {
+                            text: root.is-scanning ? "掃描中..." : "掃描書庫";
+                            color: #FFFFFF;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    scan-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.trigger-scan(); }
+                    }
+                }
+
+                // Unmistakable Mechanical Gear + "設定" Button
+                Rectangle {
+                    width: 78px;
+                    height: 36px;
+                    y: 11px;
+                    border-radius: Tokens.radius-sm;
+                    background: set-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: set-ta.has-hover ? Tokens.accent : Tokens.border;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        SettingsIcon { y: 10px; }
+                        Text {
+                            text: "設定";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    set-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-autocomplete = false;
+                            root.show-sort-menu = false;
+                            root.open-settings();
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Tokens.border; }
+
+        // ── Body: Clean Left Sidebar + Virtualized Cover Grid ────────────────
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            if root.sidebar-open : Rectangle {
+                width: 224px;
+                background: Tokens.bg-sidebar;
+
+                ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 4px;
+
+                        SidebarRow {
+                            label: "全部本子";
+                            count: root.total-books;
+                            active: root.active-scope == 0;
+                            clicked => { root.set-scope(0, -1); }
+                        }
+                        SidebarRow {
+                            label: "最近閱讀";
+                            count: root.recent-books;
+                            active: root.active-scope == 1;
+                            clicked => { root.set-scope(1, -1); }
+                        }
+                        SidebarRow {
+                            label: "未匹配元數據";
+                            count: root.unmatched-books;
+                            active: root.active-scope == 2;
+                            clicked => { root.set-scope(2, -1); }
+                        }
+                        if root.not-found-books > 0 : SidebarRow {
+                            label: "nhentai 查無結果";
+                            count: root.not-found-books;
+                            active: root.active-scope == 4;
+                            badge-color: Tokens.warn-fg;
+                            clicked => { root.set-scope(4, -1); }
+                        }
+
+                        Rectangle { height: 8px; }
+                        Rectangle { height: 1px; background: Tokens.border; }
+                        Rectangle { height: 6px; }
+
+                        // Collections Header
+                        HorizontalLayout {
+                            height: 28px;
+                            padding-left: 6px;
+                            padding-right: 4px;
+                            Text {
+                                text: "收藏夾";
+                                color: Tokens.text-secondary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 52px;
+                                height: 24px;
+                                border-radius: 4px;
+                                background: addcol-ta.has-hover ? Tokens.bg-hover : transparent;
+                                Text {
+                                    text: "+ 新增";
+                                    color: Tokens.accent;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-xs;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                addcol-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show-new-collection-box = !root.show-new-collection-box; }
+                                }
+                            }
+                        }
+
+                        if root.show-new-collection-box : Rectangle {
+                            height: 34px;
+                            background: Tokens.bg-input;
+                            border-radius: Tokens.radius-sm;
+                            border-width: 1px;
+                            border-color: Tokens.accent;
+                            TextInput {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: parent.height;
+                                text <=> root.new-collection-name;
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-sm;
+                                vertical-alignment: center;
+                                accepted => {
+                                    if (root.new-collection-name != "") {
+                                        root.create-collection(root.new-collection-name);
+                                        root.new-collection-name = "";
+                                        root.show-new-collection-box = false;
+                                    }
+                                }
+                            }
+                        }
+
+                        for col in root.collections : VerticalLayout {
+                            spacing: 2px;
+                            Rectangle {
+                                height: 34px;
+                                border-radius: Tokens.radius-sm;
+                                background: (root.active-scope == 3 && root.active-collection-id == col.id)
+                                    ? Tokens.accent-soft
+                                    : (col-ta.has-hover || ren-ta.has-hover || del-ta.has-hover ? Tokens.bg-hover : transparent);
+
+                                // Declared BEFORE child buttons so rename ("改") and delete ("×") remain clickable!
+                                col-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.deleting-collection-id = -1;
+                                        root.set-scope(3, col.id);
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 6px;
+                                    spacing: 6px;
+                                    FolderIcon { y: 9px; }
+                                    Text {
+                                        text: col.name;
+                                        color: (root.active-scope == 3 && root.active-collection-id == col.id)
+                                            ? Tokens.accent : Tokens.text-primary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: col.count;
+                                        color: Tokens.text-muted;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        Rectangle {
+                                            width: 22px;
+                                            height: 22px;
+                                            y: 6px;
+                                            border-radius: 3px;
+                                            background: ren-ta.has-hover ? Tokens.bg-surface : transparent;
+                                            opacity: (col-ta.has-hover || ren-ta.has-hover || del-ta.has-hover) ? 1.0 : 0.0;
+                                            Text {
+                                                text: "改";
+                                                color: Tokens.text-secondary;
+                                                font-family: Tokens.font-family;
+                                                font-size: 11px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            ren-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.deleting-collection-id = -1;
+                                                    root.renaming-collection-id = col.id;
+                                                    root.rename-collection-text = col.name;
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 22px;
+                                            height: 22px;
+                                            y: 6px;
+                                            border-radius: 3px;
+                                            background: del-ta.has-hover ? #4A2028 : transparent;
+                                            opacity: (col-ta.has-hover || ren-ta.has-hover || del-ta.has-hover) ? 1.0 : 0.0;
+                                            CloseIcon { x: 4px; y: 4px; icon-color: Tokens.accent; }
+                                            del-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.renaming-collection-id = -1;
+                                                    root.deleting-collection-id = (root.deleting-collection-id == col.id) ? -1 : col.id;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.deleting-collection-id == col.id : Rectangle {
+                                height: 30px;
+                                background: #2E1B22;
+                                border-radius: Tokens.radius-sm;
+                                border-width: 1px;
+                                border-color: Tokens.accent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 6px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: "確定刪除？";
+                                        color: Tokens.text-primary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 22px;
+                                        y: 4px;
+                                        border-radius: 3px;
+                                        background: cf-del-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+                                        Text { text: "刪除"; color: #FFFFFF; font-family: Tokens.font-family; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                        cf-del-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.deleting-collection-id = -1;
+                                                root.delete-collection(col.id);
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 38px;
+                                        height: 22px;
+                                        y: 4px;
+                                        border-radius: 3px;
+                                        background: cn-del-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                                        Text { text: "取消"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                                        cn-del-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.deleting-collection-id = -1; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.renaming-collection-id == col.id : Rectangle {
+                                height: 32px;
+                                background: Tokens.bg-input;
+                                border-radius: Tokens.radius-sm;
+                                border-width: 1px;
+                                border-color: Tokens.accent;
+                                TextInput {
+                                    x: 8px;
+                                    width: parent.width - 16px;
+                                    height: parent.height;
+                                    text <=> root.rename-collection-text;
+                                    color: Tokens.text-primary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    vertical-alignment: center;
+                                    accepted => {
+                                        root.rename-collection(col.id, root.rename-collection-text);
+                                        root.renaming-collection-id = -1;
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── Separated Namespace Quick Filters (Clean, NOT jumbled!) ──
+                        if root.popular-languages.length > 0 : VerticalLayout {
+                            spacing: 4px;
+                            Rectangle { height: 8px; }
+                            Rectangle { height: 1px; background: Tokens.border; }
+                            Rectangle { height: 6px; }
+                            Text {
+                                text: "語言 (Languages)";
+                                color: Tokens.tag-language-fg;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 700;
+                            }
+                            for tag in root.popular-languages : SidebarRow {
+                                label: tag.label;
+                                count: tag.count;
+                                clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                            }
+                        }
+
+                        if root.popular-parodies.length > 0 : VerticalLayout {
+                            spacing: 4px;
+                            Rectangle { height: 8px; }
+                            Rectangle { height: 1px; background: Tokens.border; }
+                            Rectangle { height: 6px; }
+                            Text {
+                                text: "熱門原作 (Parodies)";
+                                color: Tokens.tag-parody-fg;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 700;
+                            }
+                            for tag in root.popular-parodies : SidebarRow {
+                                label: tag.label;
+                                count: tag.count;
+                                clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                            }
+                        }
+
+                        if root.popular-artists.length > 0 : VerticalLayout {
+                            spacing: 4px;
+                            Rectangle { height: 8px; }
+                            Rectangle { height: 1px; background: Tokens.border; }
+                            Rectangle { height: 6px; }
+                            Text {
+                                text: "熱門作者 (Artists)";
+                                color: Tokens.tag-artist-fg;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 700;
+                            }
+                            for tag in root.popular-artists : SidebarRow {
+                                label: tag.label;
+                                count: tag.count;
+                                clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.sidebar-open : Rectangle { width: 1px; background: Tokens.border; }
+
+            // Main Grid Container
+            grid-area := Rectangle {
+                horizontal-stretch: 1;
+                background: Tokens.bg-window;
+
+                changed width => {
+                    root.grid-width-changed(Math.round(self.width / 1px));
+                }
+
+                VerticalLayout {
+                    // Sub-header strip with Smart Batch Metadata Match action
+                    Rectangle {
+                        height: 40px;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            Text {
+                                text: "顯示 " + root.filtered-count + " 本作品";
+                                color: Tokens.text-secondary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-sm;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            if root.scan-status-text != "" : Text {
+                                text: root.scan-status-text;
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-sm;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            if root.scan-status-text == "" : Rectangle { horizontal-stretch: 1; }
+                            if root.active-scope == 4 && root.not-found-books > 0 && !root.is-batch-matching : Rectangle {
+                                height: 28px;
+                                y: 6px;
+                                border-radius: Tokens.radius-sm;
+                                background: rnh-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: "智能重試查無結果 (" + root.not-found-books + ")";
+                                        color: #FFFFFF;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-xs;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                rnh-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.retry-smart-match-not-found(); }
+                                }
+                            }
+                            if root.active-scope == 4 && root.not-found-books > 0 && !root.is-batch-matching : Rectangle {
+                                height: 28px;
+                                y: 6px;
+                                border-radius: Tokens.radius-sm;
+                                background: ehb-ta.has-hover ? Tokens.bg-hover : Tokens.warn-bg;
+                                border-width: 1px;
+                                border-color: Tokens.warn-border;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: "僅以 E-Hentai 補全 (" + root.not-found-books + ")";
+                                        color: Tokens.warn-fg;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-xs;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                ehb-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.batch-match-not-found(); }
+                                }
+                            }
+                            if root.pending-unmatched-books > 0 || root.is-batch-matching : Rectangle {
+                                height: 28px;
+                                y: 6px;
+                                border-radius: Tokens.radius-sm;
+                                background: root.is-batch-matching ? #4A2028 : (bm-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+                                border-width: 1px;
+                                border-color: root.is-batch-matching ? Tokens.accent : Tokens.border;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: root.is-batch-matching
+                                            ? "停止智能補全"
+                                            : ("智能批量補全未匹配 (" + root.pending-unmatched-books + ")");
+                                        color: root.is-batch-matching ? Tokens.accent : Tokens.text-primary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-xs;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                bm-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-batch-match(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Persistent Batch / Scan Execution Result Banner (never auto-deletes after completion!)
+                    if root.batch-match-text != "" : VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        padding-top: 2px;
+                        padding-bottom: 8px;
+
+                        Rectangle {
+                            min-height: 44px;
+                            border-radius: Tokens.radius-md;
+                            background: root.is-batch-matching
+                                ? Tokens.warn-bg
+                                : (root.batch-status-kind == 1 ? #162B22 : Tokens.warn-bg);
+                            border-width: 1px;
+                            border-color: root.is-batch-matching
+                                ? Tokens.warn-border
+                                : (root.batch-status-kind == 1 ? #2E6B4F : Tokens.warn-border);
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 12px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 12px;
+
+                                // Status pill badge (vertically centered)
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 58px;
+                                        height: 24px;
+                                        border-radius: 4px;
+                                        background: root.is-batch-matching
+                                            ? #4D361A
+                                            : (root.batch-status-kind == 1 ? #1E4130 : #4D361A);
+                                        Text {
+                                            text: root.is-batch-matching
+                                                ? "執行中"
+                                                : (root.batch-status-kind == 1 ? "已完成" : "已結束");
+                                            color: root.is-batch-matching
+                                                ? Tokens.warn-fg
+                                                : (root.batch-status-kind == 1 ? Tokens.tag-language-fg : Tokens.warn-fg);
+                                            font-family: Tokens.font-family;
+                                            font-size: 11.5px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                // Selectable read-only status/summary text (centered block, clean padding)
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    TextInput {
+                                        text: root.batch-match-text;
+                                        read-only: true;
+                                        single-line: false;
+                                        wrap: word-wrap;
+                                        color: root.is-batch-matching
+                                            ? Tokens.warn-fg
+                                            : (root.batch-status-kind == 1 ? #D8F5E5 : Tokens.warn-fg);
+                                        selection-background-color: Tokens.accent;
+                                        selection-foreground-color: #FFFFFF;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        font-weight: 600;
+                                    }
+                                }
+
+                                // Action buttons (vertically centered together)
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        // Quick copy summary button
+                                        Rectangle {
+                                            height: 26px;
+                                            border-radius: 4px;
+                                            background: cp-bm-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                                            border-width: 1px;
+                                            border-color: Tokens.border;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                Text {
+                                                    text: "複製結果";
+                                                    color: Tokens.text-primary;
+                                                    font-family: Tokens.font-family;
+                                                    font-size: 11.5px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            cp-bm-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.copy-batch-status(); }
+                                            }
+                                        }
+
+                                        // Open batch_match.log button
+                                        if root.has-batch-log : Rectangle {
+                                            height: 26px;
+                                            border-radius: 4px;
+                                            background: log-bm-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                                            border-width: 1px;
+                                            border-color: Tokens.border;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                Text {
+                                                    text: "查看日誌";
+                                                    color: Tokens.text-primary;
+                                                    font-family: Tokens.font-family;
+                                                    font-size: 11.5px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            log-bm-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.open-batch-log(); }
+                                            }
+                                        }
+
+                                        // Explicit close button (only shown when finished/stopped)
+                                        if !root.is-batch-matching : Rectangle {
+                                            width: 26px;
+                                            height: 26px;
+                                            border-radius: 4px;
+                                            background: clr-bm-ta.has-hover ? Tokens.bg-hover : transparent;
+                                            CloseIcon { x: 6px; y: 6px; icon-color: Tokens.text-secondary; }
+                                            clr-bm-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.dismiss-batch-status(); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.grid-rows.length == 0 : Rectangle {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 12px;
+                            Text {
+                                text: root.total-books == 0
+                                    ? "書庫目前是空的"
+                                    : "找不到符合搜尋條件的作品";
+                                color: Tokens.text-secondary;
+                                font-family: Tokens.font-family;
+                                font-size: 18px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.total-books == 0
+                                    ? "請點擊右上角「設定」加入本子資料夾，再點「掃描書庫」建立索引。"
+                                    : "請嘗試簡化關鍵字或移除排除標籤。";
+                                color: Tokens.text-muted;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-md;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.grid-rows.length > 0 : ListView {
+                        vertical-stretch: 1;
+                        for row in root.grid-rows : Rectangle {
+                            height: root.card-density == 0 ? 324px : (root.card-density == 2 ? 434px : 374px);
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 6px;
+                                padding-bottom: 8px;
+                                spacing: 14px;
+
+                                BookCard { horizontal-stretch: 1; data: row.c0; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                                BookCard { horizontal-stretch: 1; data: row.c1; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                                BookCard { horizontal-stretch: 1; data: row.c2; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                                if root.grid-columns >= 4 : BookCard { horizontal-stretch: 1; data: row.c3; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                                if root.grid-columns >= 5 : BookCard { horizontal-stretch: 1; data: row.c4; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                                if root.grid-columns >= 6 : BookCard { horizontal-stretch: 1; data: row.c5; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                                if root.grid-columns >= 7 : BookCard { horizontal-stretch: 1; data: row.c6; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Click-outside transparent backdrop to dismiss Autocomplete or Sort Dropdown
+    if (root.show-autocomplete && root.autocomplete-items.length > 0) || root.show-sort-menu : TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => {
+            root.show-autocomplete = false;
+            root.show-sort-menu = false;
+        }
+    }
+
+    // Floating Sort Dropdown Menu (direct selection of all 5 sort modes)
+    if root.show-sort-menu : Rectangle {
+        x: parent.width - 348px;
+        y: 52px;
+        width: 156px;
+        height: 186px;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.border;
+        TouchArea {}
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            for opt in [
+                { idx: 0, label: "最近匯入" },
+                { idx: 1, label: "標題 A-Z" },
+                { idx: 2, label: "頁數（由多到少）" },
+                { idx: 3, label: "評分（由高到低）" },
+                { idx: 4, label: "最近閱讀" },
+            ] : Rectangle {
+                height: 32px;
+                border-radius: Tokens.radius-sm;
+                background: root.sort-order == opt.idx
+                    ? Tokens.accent-soft
+                    : (sopt-ta.has-hover ? Tokens.bg-hover : transparent);
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: opt.label;
+                        color: root.sort-order == opt.idx ? Tokens.accent : Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        font-weight: root.sort-order == opt.idx ? 700 : 500;
+                        vertical-alignment: center;
+                    }
+                }
+                sopt-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.show-sort-menu = false;
+                        root.set-sort-order(opt.idx);
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating Autocomplete Dropdown
+    if root.show-autocomplete && root.autocomplete-items.length > 0 : Rectangle {
+        x: 174px;
+        y: 52px;
+        width: Math.min(540px, parent.width - 360px);
+        height: Math.min(300px, root.autocomplete-items.length * 36px + 10px);
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.border;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 5px;
+            for item in root.autocomplete-items : Rectangle {
+                height: 34px;
+                border-radius: Tokens.radius-sm;
+                background: ac-ta.has-hover ? Tokens.bg-hover : transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: item.namespace + ":";
+                        color: Tokens.accent;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-xs;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: item.display-label;
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: item.count;
+                        color: Tokens.text-muted;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                ac-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.show-autocomplete = false;
+                        root.autocomplete-selected(item.query-token);
+                    }
+                }
+            }
+        }
+    }
+}

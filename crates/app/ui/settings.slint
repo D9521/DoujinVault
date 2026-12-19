@@ -1,0 +1,1157 @@
+// 4-Tab Streamlined Settings Overlay (Left Navigation + Right Content, Pure Dark Eye-Care Theme)
+
+import { Tokens, LibraryRootItem, CustomSourceItem } from "tokens.slint";
+import { CloseIcon, FolderIcon } from "icons.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component OptionPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Tokens.radius-sm;
+    background: active
+        ? (danger ? #C5304A : Tokens.accent)
+        : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-input);
+    border-width: 1px;
+    border-color: active
+        ? (danger ? #E04868 : Tokens.accent)
+        : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        Text {
+            text: root.label;
+            color: active ? #FFFFFF : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component NavTabButton inherits Rectangle {
+    in property <string> label;
+    in property <string> subtitle;
+    in property <bool> active;
+    callback clicked();
+
+    height: 50px;
+    border-radius: Tokens.radius-sm;
+    background: active ? Tokens.accent-soft : (ta.has-hover ? Tokens.bg-hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: active ? Tokens.accent : transparent;
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 2px;
+
+        Text {
+            text: root.label;
+            color: active ? Tokens.accent : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-md;
+            font-weight: active ? 700 : 600;
+        }
+        Text {
+            text: root.subtitle;
+            color: Tokens.text-muted;
+            font-family: Tokens.font-family;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingsOverlay inherits Rectangle {
+    // Active tab: 0=書庫與掃描, 1=外觀與畫質, 2=閱讀器體驗, 3=元數據與網路
+    in-out property <int> active-tab: 0;
+
+    // ── Tab 0: 書庫與掃描 ────────────────────────────────────────────────────
+    in property <[LibraryRootItem]> library-roots;
+    in property <int> zip-book-count: 0;
+    in property <bool> show-zip-confirm: false;
+    in property <bool> is-scanning: false;
+    in-out property <bool> auto-scan-on-startup: false;
+    in property <string> data-dir-path: "";
+    in property <bool> has-batch-log: false;
+
+    // ── Tab 1: 外觀與畫質 ────────────────────────────────────────────────────
+    in-out property <int> card-density: 1;        // 0=Compact, 1=Standard, 2=Spacious
+    in-out property <int> cover-fit: 0;           // 0=Cover, 1=Contain
+    in-out property <int> default-sort-order: 0;  // 0=Imported, 1=Title, 2=Pages, 3=Rating, 4=LastRead
+    in-out property <int> title-display-mode: 0;  // 0=Standard, 1=PreferJapanese
+    in-out property <int> thumb-quality: 1;       // 0=360/Q80, 1=520/Q88, 2=720/Q92
+    in property <string> thumb-cache-stats-text: "";
+    in property <bool> is-rebuilding-thumbs: false;
+    in property <string> thumb-rebuild-status-text: "";
+
+    // ── Tab 2: 閱讀器體驗 ────────────────────────────────────────────────────
+    in-out property <int> default-view-mode: 0;   // 0=FitWidth, 1=FitHeight, 2=DoublePageRtl, 3=VerticalStrip
+    in-out property <int> reading-direction: 0;   // 0=RTL, 1=LTR
+    in-out property <int> edge-sensitivity: 0;    // 0=Standard, 1=Sensitive, 2=Disabled
+    in-out property <bool> double-page-single-cover: true;
+    in-out property <int> page-cache-mb: 256;     // 128, 256, 512, 1024
+    in-out property <int> preload-pages: 2;       // 1, 2, 3, 4
+    in-out property <int> reader-resize-filter: 0;      // 0=Lanczos3, 1=Mitchell, 2=CatmullRom
+    in-out property <bool> reader-upscale-small-pages: true;
+    in-out property <int> reader-sharpen: 0;            // 0=Off, 1=Light, 2=Medium
+    in-out property <int> renderer-backend: 0;          // 0=Software, 1=Gpu
+
+    // ── Tab 3: 元數據與網路 ──────────────────────────────────────────────────
+    in property <[CustomSourceItem]> custom-sources;
+    in-out property <string> nhentai-api-key;
+    in-out property <string> offline-db-path;
+    in-out property <string> eh-translation-path;
+    in-out property <int> proxy-mode: 0;          // 0=System, 1=Direct, 2=Custom
+    in-out property <string> proxy-url;
+    in property <string> detected-system-proxy: "";
+    in property <bool> is-testing-network: false;
+    in property <string> network-test-status: "";
+    in property <bool> network-test-ok: false;
+    in-out property <int> batch-interval-preset: 1; // 0=Conservative, 1=Standard, 2=Fast
+    in-out property <bool> auto-fallback-ehentai: true;
+
+    in-out property <bool> show-add-source: false;
+    in-out property <string> new-source-name: "";
+    in-out property <string> new-source-url: "";
+    in-out property <string> new-source-key: "";
+
+    // ── Callbacks ────────────────────────────────────────────────────────────
+    callback close-settings();
+    callback add-library-root();
+    callback remove-library-root(int);
+    callback trigger-scan();
+    callback request-zip-rename();
+    callback confirm-zip-rename();
+    callback cancel-zip-rename();
+    callback open-data-dir();
+    callback open-batch-log();
+    callback toggle-rebuild-thumbs();
+    callback cleanup-orphan-thumbs();
+    callback browse-offline-db();
+    callback run-offline-match();
+    callback browse-eh-translation();
+    callback apply-eh-translation();
+    callback add-custom-source(string, string, string);
+    callback remove-custom-source(int);
+    callback test-network-connection();
+    callback save-settings();
+
+    background: #000000B0;
+
+    TouchArea {
+        clicked => { root.close-settings(); }
+    }
+
+    Rectangle {
+        width: Math.min(860px, parent.width - 44px);
+        height: Math.min(680px, parent.height - 40px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-lg;
+        border-width: 1px;
+        border-color: Tokens.border;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            // Fixed-height Header
+            Rectangle {
+                height: 52px;
+                background: Tokens.bg-sidebar;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 14px;
+                    alignment: space-between;
+                    Text {
+                        text: "偏好設定";
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: 18px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        y: 10px;
+                        border-radius: Tokens.radius-sm;
+                        background: close-ta.has-hover ? Tokens.bg-hover : transparent;
+                        CloseIcon {
+                            x: 9px;
+                            y: 9px;
+                            icon-color: Tokens.text-primary;
+                        }
+                        close-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close-settings(); }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            // Body: Left Navigation (172px) + Right Scrollable Content
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // Left Tab Navigation
+                Rectangle {
+                    width: 176px;
+                    background: Tokens.bg-sidebar;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        alignment: start;
+
+                        NavTabButton {
+                            label: "書庫與掃描";
+                            subtitle: "資料夾、自動掃描、日誌";
+                            active: root.active-tab == 0;
+                            clicked => { root.active-tab = 0; }
+                        }
+                        NavTabButton {
+                            label: "外觀與畫質";
+                            subtitle: "網格密度、高清縮圖快取";
+                            active: root.active-tab == 1;
+                            clicked => { root.active-tab = 1; }
+                        }
+                        NavTabButton {
+                            label: "閱讀器體驗";
+                            subtitle: "畫質渲染、翻頁與快取";
+                            active: root.active-tab == 2;
+                            clicked => { root.active-tab = 2; }
+                        }
+                        NavTabButton {
+                            label: "元數據與網路";
+                            subtitle: "API、代理、降級與間隔";
+                            active: root.active-tab == 3;
+                            clicked => { root.active-tab = 3; }
+                        }
+                    }
+                }
+
+                Rectangle { width: 1px; background: Tokens.border; }
+
+                // Right Content Area
+                ScrollView {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        alignment: start;
+
+                        // ════════════════════════════════════════════════════
+                        // TAB 0: 書庫與掃描
+                        // ════════════════════════════════════════════════════
+                        if root.active-tab == 0 : VerticalLayout {
+                            spacing: 14px;
+
+                            Text {
+                                text: "書庫與掃描";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+
+                            Rectangle {
+                                background: Tokens.bg-input;
+                                border-radius: Tokens.radius-md;
+                                border-width: 1px;
+                                border-color: Tokens.border;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 6px;
+                                    if root.library-roots.length == 0 : Text {
+                                        text: "尚未加入書庫資料夾，點擊下方「+ 新增資料夾」開始。";
+                                        color: Tokens.text-muted;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                    }
+                                    for item in root.library-roots : Rectangle {
+                                        height: 34px;
+                                        border-radius: Tokens.radius-sm;
+                                        background: Tokens.bg-surface;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+                                            FolderIcon { y: 9px; }
+                                            Text {
+                                                text: item.path;
+                                                color: Tokens.text-primary;
+                                                font-family: Tokens.font-family;
+                                                font-size: Tokens.font-sm;
+                                                font-weight: 500;
+                                                overflow: elide;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                            }
+                                            Rectangle {
+                                                width: 54px;
+                                                height: 24px;
+                                                y: 5px;
+                                                border-radius: Tokens.radius-sm;
+                                                background: rm-ta.has-hover ? #4A2028 : transparent;
+                                                Text {
+                                                    text: "移除";
+                                                    color: Tokens.accent;
+                                                    font-family: Tokens.font-family;
+                                                    font-size: 12.5px;
+                                                    font-weight: 600;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                rm-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.remove-library-root(item.id); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 10px;
+                                alignment: start;
+
+                                OptionPill { label: "+ 新增資料夾"; active: false; clicked => { root.add-library-root(); } }
+                                OptionPill { label: root.is-scanning ? "掃描中..." : "立即掃描"; active: true; clicked => { root.trigger-scan(); } }
+                                OptionPill { label: ".zip 批量更名為 .cbz"; active: false; clicked => { root.request-zip-rename(); } }
+                            }
+
+                            if root.show-zip-confirm : Rectangle {
+                                height: 48px;
+                                background: #2E1B22;
+                                border-radius: Tokens.radius-sm;
+                                border-width: 1px;
+                                border-color: Tokens.accent;
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        height: 34px;
+                                        spacing: 10px;
+                                        Text {
+                                            text: "偵測到 " + root.zip-book-count + " 個 .zip 檔案，確認原子更名為 .cbz？";
+                                            color: Tokens.text-primary;
+                                            font-family: Tokens.font-family;
+                                            font-size: Tokens.font-sm;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                        }
+                                        OptionPill { label: "確認更名"; active: true; clicked => { root.confirm-zip-rename(); } }
+                                        OptionPill { label: "取消"; active: false; clicked => { root.cancel-zip-rename(); } }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 10px;
+                                alignment: start;
+                                Text {
+                                    width: 132px;
+                                    text: "啟動時自動掃描";
+                                    color: Tokens.text-secondary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                OptionPill {
+                                    label: "關閉";
+                                    active: !root.auto-scan-on-startup;
+                                    clicked => { root.auto-scan-on-startup = false; }
+                                }
+                                OptionPill {
+                                    label: "開啟（啟動後增量掃描）";
+                                    active: root.auto-scan-on-startup;
+                                    clicked => { root.auto-scan-on-startup = true; }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: Tokens.border; }
+
+                            VerticalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "資料目錄與診斷日誌";
+                                    color: Tokens.text-secondary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    font-weight: 700;
+                                }
+                                Rectangle {
+                                    height: 36px;
+                                    background: Tokens.bg-input;
+                                    border-radius: Tokens.radius-sm;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text: root.data-dir-path;
+                                        read-only: true;
+                                        color: Tokens.text-secondary;
+                                        selection-background-color: Tokens.accent;
+                                        selection-foreground-color: #FFFFFF;
+                                        font-family: Tokens.font-family;
+                                        font-size: 12.5px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    height: 36px;
+                                    spacing: 10px;
+                                    alignment: start;
+                                    OptionPill {
+                                        label: "開啟資料目錄";
+                                        active: false;
+                                        clicked => { root.open-data-dir(); }
+                                    }
+                                    OptionPill {
+                                        label: root.has-batch-log ? "開啟 batch_match.log" : "開啟 batch_match.log（尚無日誌）";
+                                        active: false;
+                                        clicked => { root.open-batch-log(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ════════════════════════════════════════════════════
+                        // TAB 1: 外觀與畫質
+                        // ════════════════════════════════════════════════════
+                        if root.active-tab == 1 : VerticalLayout {
+                            spacing: 14px;
+
+                            Text {
+                                text: "外觀與畫質";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 126px; text: "書架卡片密度"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "緊湊"; active: root.card-density == 0; clicked => { root.card-density = 0; } }
+                                OptionPill { label: "標準"; active: root.card-density == 1; clicked => { root.card-density = 1; } }
+                                OptionPill { label: "寬敞"; active: root.card-density == 2; clicked => { root.card-density = 2; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 126px; text: "封面填充方式"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "裁切填滿 (cover)"; active: root.cover-fit == 0; clicked => { root.cover-fit = 0; } }
+                                OptionPill { label: "完整顯示 (contain)"; active: root.cover-fit == 1; clicked => { root.cover-fit = 1; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 126px; text: "預設標題顯示"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "標準標題"; active: root.title-display-mode == 0; clicked => { root.title-display-mode = 0; } }
+                                OptionPill { label: "優先日文原標題"; active: root.title-display-mode == 1; clicked => { root.title-display-mode = 1; } }
+                            }
+
+                            VerticalLayout {
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    height: 36px;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text { width: 126px; text: "預設排序方式"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    OptionPill { label: "最近匯入"; active: root.default-sort-order == 0; clicked => { root.default-sort-order = 0; } }
+                                    OptionPill { label: "標題"; active: root.default-sort-order == 1; clicked => { root.default-sort-order = 1; } }
+                                    OptionPill { label: "頁數"; active: root.default-sort-order == 2; clicked => { root.default-sort-order = 2; } }
+                                    OptionPill { label: "評分"; active: root.default-sort-order == 3; clicked => { root.default-sort-order = 3; } }
+                                    OptionPill { label: "最近閱讀"; active: root.default-sort-order == 4; clicked => { root.default-sort-order = 4; } }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: Tokens.border; }
+
+                            VerticalLayout {
+                                spacing: 10px;
+                                Text {
+                                    text: "高清縮圖快取（Lanczos3 + WebP）";
+                                    color: Tokens.text-primary;
+                                    font-family: Tokens.font-family;
+                                    font-size: 14.5px;
+                                    font-weight: 700;
+                                }
+
+                                HorizontalLayout {
+                                    height: 36px;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Text { width: 126px; text: "縮圖清晰度檔位"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    OptionPill { label: "省空間 360px"; active: root.thumb-quality == 0; clicked => { root.thumb-quality = 0; } }
+                                    OptionPill { label: "標準高清 520px"; active: root.thumb-quality == 1; clicked => { root.thumb-quality = 1; } }
+                                    OptionPill { label: "超清 720px"; active: root.thumb-quality == 2; clicked => { root.thumb-quality = 2; } }
+                                }
+
+                                Text {
+                                    text: "檔位說明：省空間（360px / Q80）、標準高清（520px / Q88，預設）、超清（720px / Q92）。變更後需點擊下方「重建縮圖快取」才會套用至既有書目。";
+                                    color: Tokens.text-muted;
+                                    font-family: Tokens.font-family;
+                                    font-size: 12.5px;
+                                    wrap: word-wrap;
+                                }
+
+                                Rectangle {
+                                    background: Tokens.bg-input;
+                                    border-radius: Tokens.radius-md;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        spacing: 10px;
+
+                                        Text {
+                                            text: root.thumb-cache-stats-text != ""
+                                                ? root.thumb-cache-stats-text
+                                                : "正在統計縮圖快取空間...";
+                                            color: Tokens.text-primary;
+                                            font-family: Tokens.font-family;
+                                            font-size: Tokens.font-sm;
+                                            font-weight: 600;
+                                            wrap: word-wrap;
+                                        }
+
+                                        HorizontalLayout {
+                                            height: 36px;
+                                            spacing: 10px;
+                                            alignment: start;
+
+                                            OptionPill {
+                                                label: root.is-rebuilding-thumbs ? "停止重建縮圖" : "重建縮圖快取";
+                                                active: true;
+                                                danger: root.is-rebuilding-thumbs;
+                                                clicked => { root.toggle-rebuild-thumbs(); }
+                                            }
+                                            OptionPill {
+                                                label: "清理孤立縮圖";
+                                                active: false;
+                                                clicked => { root.cleanup-orphan-thumbs(); }
+                                            }
+                                        }
+
+                                        if root.thumb-rebuild-status-text != "" : Text {
+                                            text: root.thumb-rebuild-status-text;
+                                            color: root.is-rebuilding-thumbs ? Tokens.warn-fg : #4ADE80;
+                                            font-family: Tokens.font-family;
+                                            font-size: 12.5px;
+                                            font-weight: 600;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ════════════════════════════════════════════════════
+                        // TAB 2: 閱讀器體驗
+                        // ════════════════════════════════════════════════════
+                        if root.active-tab == 2 : VerticalLayout {
+                            spacing: 14px;
+
+                            Text {
+                                text: "閱讀器體驗";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "預設檢視模式"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "適應寬度"; active: root.default-view-mode == 0; clicked => { root.default-view-mode = 0; } }
+                                OptionPill { label: "適應高度"; active: root.default-view-mode == 1; clicked => { root.default-view-mode = 1; } }
+                                OptionPill { label: "日漫雙頁"; active: root.default-view-mode == 2; clicked => { root.default-view-mode = 2; } }
+                                OptionPill { label: "縱向條漫"; active: root.default-view-mode == 3; clicked => { root.default-view-mode = 3; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "預設翻頁方向"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "右至左 (RTL)"; active: root.reading-direction == 0; clicked => { root.reading-direction = 0; } }
+                                OptionPill { label: "左至右 (LTR)"; active: root.reading-direction == 1; clicked => { root.reading-direction = 1; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "觸底翻頁靈敏度"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "標準 (150ms)"; active: root.edge-sensitivity == 0; clicked => { root.edge-sensitivity = 0; } }
+                                OptionPill { label: "靈敏 (90ms)"; active: root.edge-sensitivity == 1; clicked => { root.edge-sensitivity = 1; } }
+                                OptionPill { label: "關閉"; active: root.edge-sensitivity == 2; clicked => { root.edge-sensitivity = 2; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "雙頁首頁獨立"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "開啟（封面單獨顯示）"; active: root.double-page-single-cover; clicked => { root.double-page-single-cover = true; } }
+                                OptionPill { label: "關閉（首頁成對）"; active: !root.double-page-single-cover; clicked => { root.double-page-single-cover = false; } }
+                            }
+
+                            Rectangle { height: 1px; background: Tokens.border; }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "記憶體快取上限"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "128 MB"; active: root.page-cache-mb == 128; clicked => { root.page-cache-mb = 128; } }
+                                OptionPill { label: "256 MB"; active: root.page-cache-mb == 256; clicked => { root.page-cache-mb = 256; } }
+                                OptionPill { label: "512 MB"; active: root.page-cache-mb == 512; clicked => { root.page-cache-mb = 512; } }
+                                OptionPill { label: "1024 MB"; active: root.page-cache-mb == 1024; clicked => { root.page-cache-mb = 1024; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "往後預載頁數"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "1 頁"; active: root.preload-pages == 1; clicked => { root.preload-pages = 1; } }
+                                OptionPill { label: "2 頁 (預設)"; active: root.preload-pages == 2; clicked => { root.preload-pages = 2; } }
+                                OptionPill { label: "3 頁"; active: root.preload-pages == 3; clicked => { root.preload-pages = 3; } }
+                                OptionPill { label: "4 頁"; active: root.preload-pages == 4; clicked => { root.preload-pages = 4; } }
+                            }
+
+                            Text {
+                                text: "說明：翻頁時會在背景預先解碼往後 N 頁與前一頁；退出閱讀器時會自動清空頁面快取並釋放記憶體。";
+                                color: Tokens.text-muted;
+                                font-family: Tokens.font-family;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
+
+                            Rectangle { height: 1px; background: Tokens.border; }
+
+                            Text {
+                                text: "畫面渲染與抗鋸齒畫質（1:1 實體像素）";
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: 14.5px;
+                                font-weight: 700;
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                padding-top: 1px;
+                                padding-bottom: 1px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "縮放濾鏡演算法"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "銳利 (Lanczos3)"; active: root.reader-resize-filter == 0; clicked => { root.reader-resize-filter = 0; } }
+                                OptionPill { label: "抗摩爾紋 (Mitchell)"; active: root.reader-resize-filter == 1; clicked => { root.reader-resize-filter = 1; } }
+                                OptionPill { label: "均衡 (CatmullRom)"; active: root.reader-resize-filter == 2; clicked => { root.reader-resize-filter = 2; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                padding-top: 1px;
+                                padding-bottom: 1px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "低解析度高清放大"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "開啟（SIMD 升頻至 1:1）"; active: root.reader-upscale-small-pages; clicked => { root.reader-upscale-small-pages = true; } }
+                                OptionPill { label: "關閉（保持原尺寸）"; active: !root.reader-upscale-small-pages; clicked => { root.reader-upscale-small-pages = false; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                padding-top: 1px;
+                                padding-bottom: 1px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "漫畫線條銳化"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "關閉"; active: root.reader-sharpen == 0; clicked => { root.reader-sharpen = 0; } }
+                                OptionPill { label: "輕度"; active: root.reader-sharpen == 1; clicked => { root.reader-sharpen = 1; } }
+                                OptionPill { label: "中度"; active: root.reader-sharpen == 2; clicked => { root.reader-sharpen = 2; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                padding-top: 1px;
+                                padding-bottom: 1px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 132px; text: "渲染引擎後端"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "軟體省記憶體"; active: root.renderer-backend == 0; clicked => { root.renderer-backend = 0; } }
+                                OptionPill { label: "GPU 硬體加速（重啟生效）"; active: root.renderer-backend == 1; clicked => { root.renderer-backend = 1; } }
+                            }
+
+                            Text {
+                                text: "畫質說明：閱讀器依視窗尺寸與 DPI 直接以 1:1 實體像素渲染，消除二次縮放鋸齒。Lanczos3 適合彩頁與清晰線稿；Mitchell 可抑制黑白網點摩爾紋；CatmullRom 均衡自然。切換渲染引擎後端將於下次重啟程式後生效，其餘項目立即生效。";
+                                color: Tokens.text-muted;
+                                font-family: Tokens.font-family;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        // ════════════════════════════════════════════════════
+                        // TAB 3: 元數據與網路
+                        // ════════════════════════════════════════════════════
+                        if root.active-tab == 3 : VerticalLayout {
+                            spacing: 12px;
+
+                            Text {
+                                text: "元數據與網路";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+
+                            // nhentai Official API Key
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 10px;
+                                Text {
+                                    width: 124px;
+                                    text: "nhentai API Key";
+                                    color: Tokens.text-secondary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: Tokens.bg-input;
+                                    border-radius: Tokens.radius-sm;
+                                    border-width: 1px;
+                                    border-color: nhk-in.has-focus ? Tokens.accent : Tokens.border;
+                                    if root.nhentai-api-key == "" : Text {
+                                        x: 10px;
+                                        text: "貼上 nhentai 帳號產生的 API Key（建議填入以穩定讀取完整標籤）";
+                                        color: Tokens.text-muted;
+                                        font-family: Tokens.font-family;
+                                        font-size: 12.5px;
+                                        vertical-alignment: center;
+                                    }
+                                    nhk-in := TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text <=> root.nhentai-api-key;
+                                        color: Tokens.text-primary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Offline SQLite dump
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                Text {
+                                    width: 124px;
+                                    text: "離線元資料庫";
+                                    color: Tokens.text-secondary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: Tokens.bg-input;
+                                    border-radius: Tokens.radius-sm;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text <=> root.offline-db-path;
+                                        color: Tokens.text-primary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                OptionPill { label: "瀏覽"; active: false; clicked => { root.browse-offline-db(); } }
+                                OptionPill { label: "離線秒配"; active: true; clicked => { root.run-offline-match(); } }
+                            }
+
+                            // EhTagTranslation db.text.json
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                Text {
+                                    width: 124px;
+                                    text: "中文標籤字典";
+                                    color: Tokens.text-secondary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: Tokens.bg-input;
+                                    border-radius: Tokens.radius-sm;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text <=> root.eh-translation-path;
+                                        color: Tokens.text-primary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                OptionPill { label: "瀏覽"; active: false; clicked => { root.browse-eh-translation(); } }
+                                OptionPill { label: "套用翻譯"; active: false; clicked => { root.apply-eh-translation(); } }
+                            }
+
+                            // Batch Request Interval + E-Hentai SHA-1 Auto Fallback
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 124px; text: "批量請求間隔"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "保守 (較穩)"; active: root.batch-interval-preset == 0; clicked => { root.batch-interval-preset = 0; } }
+                                OptionPill { label: "標準"; active: root.batch-interval-preset == 1; clicked => { root.batch-interval-preset = 1; } }
+                                OptionPill { label: "較快"; active: root.batch-interval-preset == 2; clicked => { root.batch-interval-preset = 2; } }
+                            }
+
+                            HorizontalLayout {
+                                height: 36px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 124px; text: "EH SHA-1 降級"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 600; vertical-alignment: center; }
+                                OptionPill { label: "自動啟用（推薦）"; active: root.auto-fallback-ehentai; clicked => { root.auto-fallback-ehentai = true; } }
+                                OptionPill { label: "關閉（僅用 nhentai）"; active: !root.auto-fallback-ehentai; clicked => { root.auto-fallback-ehentai = false; } }
+                            }
+
+                            Rectangle { height: 1px; background: Tokens.border; }
+
+                            // Network Proxy Mode (System / Direct / Custom) + Live Connectivity Test
+                            VerticalLayout {
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    height: 36px;
+                                    spacing: 8px;
+                                    Text {
+                                        width: 124px;
+                                        text: "網路連線模式";
+                                        color: Tokens.text-secondary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    OptionPill { label: "系統代理"; active: root.proxy-mode == 0; clicked => { root.proxy-mode = 0; } }
+                                    OptionPill { label: "直接連線"; active: root.proxy-mode == 1; clicked => { root.proxy-mode = 1; } }
+                                    OptionPill { label: "自訂代理"; active: root.proxy-mode == 2; clicked => { root.proxy-mode = 2; } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    OptionPill {
+                                        label: root.is-testing-network ? "測試中..." : "測試連線";
+                                        active: false;
+                                        clicked => { root.test-network-connection(); }
+                                    }
+                                }
+
+                                if root.proxy-mode == 0 : HorizontalLayout {
+                                    padding-left: 132px;
+                                    Text {
+                                        text: root.detected-system-proxy != ""
+                                            ? ("目前偵測到系統代理：" + root.detected-system-proxy)
+                                            : "目前未偵測到系統代理（或未啟用），將自動直接連線";
+                                        color: Tokens.text-muted;
+                                        font-family: Tokens.font-family;
+                                        font-size: 12.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                if root.proxy-mode == 1 : HorizontalLayout {
+                                    padding-left: 132px;
+                                    Text {
+                                        text: "已停用系統與環境變數代理，所有線上元數據查詢將直接連線";
+                                        color: Tokens.text-muted;
+                                        font-family: Tokens.font-family;
+                                        font-size: 12.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                if root.proxy-mode == 2 : HorizontalLayout {
+                                    height: 36px;
+                                    spacing: 10px;
+                                    Text {
+                                        width: 124px;
+                                        text: "自訂代理網址";
+                                        color: Tokens.text-secondary;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        background: Tokens.bg-input;
+                                        border-radius: Tokens.radius-sm;
+                                        border-width: 1px;
+                                        border-color: proxy-in.has-focus ? Tokens.accent : Tokens.border;
+                                        if root.proxy-url == "" : Text {
+                                            x: 10px;
+                                            text: "支援 http://127.0.0.1:7897、socks5://127.0.0.1:7897 或 socks5h://...";
+                                            color: Tokens.text-muted;
+                                            font-family: Tokens.font-family;
+                                            font-size: 12.5px;
+                                            vertical-alignment: center;
+                                        }
+                                        proxy-in := TextInput {
+                                            x: 10px;
+                                            width: parent.width - 20px;
+                                            height: parent.height;
+                                            text <=> root.proxy-url;
+                                            color: Tokens.text-primary;
+                                            font-family: Tokens.font-family;
+                                            font-size: Tokens.font-sm;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                if root.network-test-status != "" : HorizontalLayout {
+                                    padding-left: 132px;
+                                    Text {
+                                        text: root.network-test-status;
+                                        color: root.network-test-ok ? #4ADE80 : Tokens.warn-fg;
+                                        font-family: Tokens.font-family;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            // Third-Party Custom Metadata Sources
+                            Rectangle {
+                                background: Tokens.bg-input;
+                                border-radius: Tokens.radius-md;
+                                border-width: 1px;
+                                border-color: Tokens.border;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        height: 34px;
+                                        alignment: space-between;
+                                        spacing: 10px;
+                                        Text {
+                                            text: "自訂第三方數據來源（內建支援 E-Hentai，可額外新增 JSON API / 鏡像站）";
+                                            color: Tokens.text-secondary;
+                                            font-family: Tokens.font-family;
+                                            font-size: 12.5px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        OptionPill {
+                                            label: root.show-add-source ? "收合" : "+ 新增來源";
+                                            active: false;
+                                            clicked => { root.show-add-source = !root.show-add-source; }
+                                        }
+                                    }
+
+                                    if root.show-add-source : VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            height: 32px;
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: 130px;
+                                                background: Tokens.bg-surface;
+                                                border-radius: Tokens.radius-sm;
+                                                border-width: 1px;
+                                                border-color: Tokens.border;
+                                                if root.new-source-name == "" : Text { x: 8px; text: "來源名稱"; color: Tokens.text-muted; font-family: Tokens.font-family; font-size: 12px; vertical-alignment: center; }
+                                                TextInput { x: 8px; width: parent.width - 16px; height: parent.height; text <=> root.new-source-name; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 13px; vertical-alignment: center; }
+                                            }
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                background: Tokens.bg-surface;
+                                                border-radius: Tokens.radius-sm;
+                                                border-width: 1px;
+                                                border-color: Tokens.border;
+                                                if root.new-source-url == "" : Text { x: 8px; text: "搜尋 API 網址模板，含 {query}（或 {sha1}）"; color: Tokens.text-muted; font-family: Tokens.font-family; font-size: 12px; vertical-alignment: center; }
+                                                TextInput { x: 8px; width: parent.width - 16px; height: parent.height; text <=> root.new-source-url; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 13px; vertical-alignment: center; }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            height: 34px;
+                                            spacing: 8px;
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                background: Tokens.bg-surface;
+                                                border-radius: Tokens.radius-sm;
+                                                border-width: 1px;
+                                                border-color: Tokens.border;
+                                                if root.new-source-key == "" : Text { x: 8px; text: "選填 API Key / Token（留空無驗證）"; color: Tokens.text-muted; font-family: Tokens.font-family; font-size: 12px; vertical-alignment: center; }
+                                                TextInput { x: 8px; width: parent.width - 16px; height: parent.height; text <=> root.new-source-key; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 13px; vertical-alignment: center; }
+                                            }
+                                            OptionPill {
+                                                label: "加入來源";
+                                                active: true;
+                                                clicked => {
+                                                    if (root.new-source-name != "" && root.new-source-url != "") {
+                                                        root.add-custom-source(root.new-source-name, root.new-source-url, root.new-source-key);
+                                                        root.new-source-name = "";
+                                                        root.new-source-url = "";
+                                                        root.new-source-key = "";
+                                                        root.show-add-source = false;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if root.custom-sources.length == 0 : Text {
+                                        text: "尚未新增自訂第三方來源（已內建 E-Hentai 封面雜湊與標題搜尋作為備援）。";
+                                        color: Tokens.text-muted;
+                                        font-family: Tokens.font-family;
+                                        font-size: 12.5px;
+                                    }
+
+                                    for src in root.custom-sources : Rectangle {
+                                        height: 34px;
+                                        border-radius: Tokens.radius-sm;
+                                        background: Tokens.bg-surface;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 8px;
+                                            spacing: 10px;
+                                            Text {
+                                                text: src.name;
+                                                color: Tokens.accent;
+                                                font-family: Tokens.font-family;
+                                                font-size: Tokens.font-sm;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: src.url-template;
+                                                color: Tokens.text-secondary;
+                                                font-family: Tokens.font-family;
+                                                font-size: 12.5px;
+                                                overflow: elide;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                            }
+                                            Rectangle {
+                                                width: 50px;
+                                                height: 24px;
+                                                y: 5px;
+                                                border-radius: Tokens.radius-sm;
+                                                background: dsrc-ta.has-hover ? #4A2028 : transparent;
+                                                Text {
+                                                    text: "刪除";
+                                                    color: Tokens.accent;
+                                                    font-family: Tokens.font-family;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                dsrc-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.remove-custom-source(src.id); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            // Fixed-height Footer (vertically centered with balanced padding)
+            Rectangle {
+                height: 60px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 34px;
+                        alignment: end;
+                        spacing: 12px;
+                        OptionPill {
+                            label: "取消";
+                            active: false;
+                            clicked => { root.close-settings(); }
+                        }
+                        OptionPill {
+                            label: "儲存並套用";
+                            active: true;
+                            clicked => { root.save-settings(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

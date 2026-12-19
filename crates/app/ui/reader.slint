@@ -1,0 +1,565 @@
+// View C: Native Distraction-Free Reader
+// Implements Fit-Width (default), Fit-Height, Double-Page RTL (auto wide-spread),
+// Vertical Strip, ReaderNavigator wheel+edge-latch scrolling, 2px edge glow,
+// Ctrl+Wheel zoom, left-drag pan, 20% edge click flip, and auto-hiding HUD bar.
+
+import { Tokens, StripPageItem } from "tokens.slint";
+import { ListView, Slider } from "std-widgets.slint";
+
+export component ReaderView inherits Rectangle {
+    in property <string> book-title: "";
+    in property <string> format-badge: "";
+    in property <int> current-page: 0;
+    in property <int> total-pages: 1;
+    in property <int> view-mode: 0;        // 0=FitWidth, 1=FitHeight, 2=DoublePageRtl, 3=VerticalStrip
+    in property <float> zoom-factor: 1.0;
+    in property <float> scroll-y: 0.0;
+    in property <float> pan-x: 0.0;
+    in property <float> content-width: 1000.0;
+    in property <float> content-height: 1400.0;
+    in property <float> dpi-scale: 1.0;
+    in property <float> double-primary-width: 600.0;
+    in property <float> double-primary-height: 860.0;
+    in property <float> double-secondary-width: 600.0;
+    in property <float> double-secondary-height: 860.0;
+    in property <int> edge-feedback: 0;    // 0=None, 1=BottomHint, 2=TopHint
+
+    in property <image> primary-image;
+    in property <image> secondary-image;
+    in property <bool> show-secondary-image: false;
+    in property <[StripPageItem]> strip-pages;
+
+    property <bool> hud-visible: false;
+    property <length> drag-start-x: 0px;
+    property <length> drag-start-y: 0px;
+    property <bool> is-dragging: false;
+    property <bool> did-drag: false;
+
+    callback viewport-resized(float, float);
+    callback wheel-scrolled(float, bool, float, float); // (delta_y_px, ctrl_held, vp_w, vp_h)
+    callback drag-delta(float, float, float, float);    // (dx, dy, vp_w, vp_h)
+    callback edge-clicked(bool);                        // true = right edge, false = left edge
+    callback key-arrow-left();
+    callback key-arrow-right();
+    callback key-flip-next();
+    callback key-flip-prev();
+    callback zoom-step(float);
+    callback zoom-reset();
+    callback set-view-mode(int);
+    callback cycle-view-mode();
+    callback toggle-fullscreen();
+    callback jump-to-page(int);
+    callback strip-scrolled(float, float);              // (scroll_y_px, content_height_px)
+    callback exit-reader();
+
+    background: Tokens.bg-reader;
+    clip: true;
+
+    changed width => {
+        root.viewport-resized(self.width / 1px, self.height / 1px);
+    }
+    changed height => {
+        root.viewport-resized(self.width / 1px, self.height / 1px);
+    }
+    changed current-page => {
+        page-slider.value = root.current-page;
+    }
+
+    public function focus-reader() {
+        key-scope.focus();
+    }
+
+    public function scroll-strip-to-page(page: int) {
+        if (page <= 0) {
+            strip-list.ensure-row-visible(0, ScrollBehavior.instant);
+            strip-list.content-y = 0px;
+        } else {
+            strip-list.ensure-row-visible(page, ScrollBehavior.instant);
+        }
+    }
+
+    public function get-strip-scroll-y() -> float {
+        return -strip-list.content-y / 1px;
+    }
+
+    public function get-strip-content-height() -> float {
+        return strip-list.content-height / 1px;
+    }
+
+    key-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.exit-reader();
+                return accept;
+            }
+            if (ev.text == Key.RightArrow || ev.text == "d" || ev.text == "D") {
+                root.key-arrow-right();
+                return accept;
+            }
+            if (ev.text == Key.LeftArrow || ev.text == "a" || ev.text == "A") {
+                root.key-arrow-left();
+                return accept;
+            }
+            if (ev.text == Key.DownArrow) {
+                if (root.view-mode == 3) {
+                    let max-y = Math.max(0px, strip-list.content-height - strip-list.visible-height);
+                    let next-y = Math.min(max-y, Math.max(0px, -strip-list.content-y + 140px));
+                    strip-list.content-y = -next-y;
+                    root.strip-scrolled(next-y / 1px, strip-list.content-height / 1px);
+                } else {
+                    root.wheel-scrolled(-140.0, false, root.width / 1px, root.height / 1px);
+                }
+                return accept;
+            }
+            if (ev.text == Key.UpArrow) {
+                if (root.view-mode == 3) {
+                    let next-y = Math.max(0px, -strip-list.content-y - 140px);
+                    strip-list.content-y = -next-y;
+                    root.strip-scrolled(next-y / 1px, strip-list.content-height / 1px);
+                } else {
+                    root.wheel-scrolled(140.0, false, root.width / 1px, root.height / 1px);
+                }
+                return accept;
+            }
+            if (ev.text == Key.PageDown) {
+                root.key-flip-next();
+                return accept;
+            }
+            if (ev.text == Key.PageUp) {
+                root.key-flip-prev();
+                return accept;
+            }
+            if (ev.text == Key.Home) {
+                root.jump-to-page(0);
+                return accept;
+            }
+            if (ev.text == Key.End) {
+                root.jump-to-page(Math.max(0, root.total-pages - 1));
+                return accept;
+            }
+            if (ev.text == " ") {
+                if (ev.modifiers.shift) {
+                    root.key-flip-prev();
+                } else {
+                    root.key-flip-next();
+                }
+                return accept;
+            }
+            if (ev.text == "f" || ev.text == "F" || ev.text == Key.F11) {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if (ev.text == "w" || ev.text == "W") {
+                root.set-view-mode(0);
+                return accept;
+            }
+            if (ev.text == "h" || ev.text == "H") {
+                root.set-view-mode(1);
+                return accept;
+            }
+            if (ev.text == "m" || ev.text == "M") {
+                root.cycle-view-mode();
+                return accept;
+            }
+            if (ev.text == "+" || ev.text == "=") {
+                root.zoom-step(0.15);
+                return accept;
+            }
+            if (ev.text == "-") {
+                root.zoom-step(-0.15);
+                return accept;
+            }
+            if (ev.text == "0") {
+                root.zoom-reset();
+                return accept;
+            }
+            return reject;
+        }
+
+        // ── Mode 3: Vertical Strip Continuous Scrolling ──────────────────────
+        strip-list := ListView {
+            visible: root.view-mode == 3;
+            width: 100%;
+            height: 100%;
+            scrolled => {
+                root.strip-scrolled(-self.content-y / 1px, self.content-height / 1px);
+            }
+            for sp in root.strip-pages : Rectangle {
+                width: root.width;
+                height: Math.max(
+                    400px,
+                    Math.round((Math.min(root.width, 1100px) / 1px) * sp.aspect-ratio * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px
+                );
+                background: Tokens.bg-reader;
+                Image {
+                    width: Math.round((Math.min(root.width, 1100px) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
+                    height: Math.round((Math.min(root.width, 1100px) / 1px) * sp.aspect-ratio * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
+                    x: Math.round((((parent.width - self.width) / 2) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
+                    y: Math.round((((parent.height - self.height) / 2) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
+                    source: sp.img;
+                    image-fit: contain;
+                }
+            }
+        }
+
+        // ── Modes 0, 1, 2: Single Page (Fit-Width / Fit-Height) & Double-Page RTL ─
+        if root.view-mode != 3 : Rectangle {
+            width: 100%;
+            height: 100%;
+            clip: true;
+
+            if !root.show-secondary-image : Image {
+                width: root.content-width * 1px;
+                height: root.content-height * 1px;
+                x: Math.round((((parent.width - self.width) / 2) / 1px + root.pan-x) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
+                y: root.content-height * 1px > parent.height
+                    ? (Math.round((-root.scroll-y) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px)
+                    : (Math.round((((parent.height - self.height) / 2) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px);
+                source: root.primary-image;
+                image-fit: contain;
+            }
+
+            // Double-page RTL side-by-side (left = next page, right = current page)
+            if root.show-secondary-image : HorizontalLayout {
+                width: parent.width;
+                height: parent.height;
+                alignment: center;
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: root.double-secondary-width * 1px;
+                        height: root.double-secondary-height * 1px;
+                        source: root.secondary-image;
+                        image-fit: contain;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: root.double-primary-width * 1px;
+                        height: root.double-primary-height * 1px;
+                        source: root.primary-image;
+                        image-fit: contain;
+                    }
+                }
+            }
+
+            // Unified Pointer, Wheel, Pan, Edge-Click & Bottom-HUD Hover Capture
+            reader-ta := TouchArea {
+                width: 100%;
+                height: 100%;
+
+                scroll-event(ev) => {
+                    root.wheel-scrolled(
+                        ev.delta-y / 1px,
+                        ev.modifiers.control,
+                        root.width / 1px,
+                        root.height / 1px
+                    );
+                    return accept;
+                }
+
+                pointer-event(ev) => {
+                    // Auto-show top & bottom floating HUD when cursor enters top 56px or bottom 76px band
+                    root.hud-visible = self.mouse-y >= (root.height - 76px) || self.mouse-y <= 56px;
+
+                    if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                        key-scope.focus();
+                        root.is-dragging = true;
+                        root.did-drag = false;
+                        root.drag-start-x = self.mouse-x;
+                        root.drag-start-y = self.mouse-y;
+                    } else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                        root.is-dragging = false;
+                        if (!root.did-drag) {
+                            // Left 20% / Right 20% quick page flip (center 60% reserved for drag)
+                            if (self.mouse-x < root.width * 0.2) {
+                                root.edge-clicked(false);
+                            } else if (self.mouse-x > root.width * 0.8) {
+                                root.edge-clicked(true);
+                            }
+                        }
+                    }
+                }
+
+                moved => {
+                    root.hud-visible = self.mouse-y >= (root.height - 76px) || self.mouse-y <= 56px;
+                    if (root.is-dragging) {
+                        let dx = (self.mouse-x - root.drag-start-x) / 1px;
+                        let dy = (self.mouse-y - root.drag-start-y) / 1px;
+                        if (Math.abs(dx) > 3.0 || Math.abs(dy) > 3.0) {
+                            root.did-drag = true;
+                            root.drag-start-x = self.mouse-x;
+                            root.drag-start-y = self.mouse-y;
+                            root.drag-delta(dx, dy, root.width / 1px, root.height / 1px);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Top 2px Semi-Transparent Edge Latch Glow ─────────────────────────────
+    if root.edge-feedback == 2 : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 2px;
+        background: #E04868CC;
+    }
+
+    // ── Bottom 2px Semi-Transparent Edge Latch Glow ──────────────────────────
+    if root.edge-feedback == 1 : Rectangle {
+        x: 0px;
+        y: parent.height - 2px;
+        width: parent.width;
+        height: 2px;
+        background: #E04868CC;
+    }
+
+    // ── Vertical-Strip Mode Edge Hover Sensors (so HUD is ALWAYS reachable in strip mode!) ──
+    if root.view-mode == 3 : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 36px;
+        background: transparent;
+        strip-top-ta := TouchArea {
+            width: 100%;
+            height: 100%;
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hud-visible = true;
+                }
+            }
+        }
+    }
+
+    if root.view-mode == 3 : Rectangle {
+        x: 0px;
+        y: parent.height - 36px;
+        width: parent.width;
+        height: 36px;
+        background: transparent;
+        strip-bot-ta := TouchArea {
+            width: 100%;
+            height: 100%;
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hud-visible = true;
+                }
+            }
+        }
+    }
+
+    // ── Auto-Hiding Top Floating Title & Shortcut HUD ────────────────────────
+    Rectangle {
+        visible: root.hud-visible || top-hud-ta.has-hover || hud-ta.has-hover;
+        x: 24px;
+        y: 12px;
+        width: parent.width - 48px;
+        height: 46px;
+        border-radius: Tokens.radius-md;
+        background: #141419EE;
+        border-width: 1px;
+        border-color: Tokens.border;
+
+        top-hud-ta := TouchArea {
+            width: 100%;
+            height: 100%;
+            changed has-hover => {
+                if (!self.has-hover && root.view-mode == 3 && !hud-ta.has-hover) {
+                    root.hud-visible = false;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 12px;
+
+            Text {
+                text: root.book-title != "" ? root.book-title : "閱讀器";
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-md;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            Text {
+                text: "←/→ 翻頁 ｜ 滾輪捲動 ｜ Ctrl+滾輪縮放 ｜ M 切換模式 ｜ F 全螢幕 ｜ Esc 返回";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-xs;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                width: 76px;
+                height: 30px;
+                y: 8px;
+                border-radius: Tokens.radius-sm;
+                background: fs-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                border-width: 1px;
+                border-color: Tokens.border;
+                Text {
+                    text: "全螢幕 F";
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                fs-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-fullscreen(); }
+                }
+            }
+        }
+    }
+
+    // ── Auto-Hiding Bottom Floating Progress & Zoom HUD ──────────────────────
+    Rectangle {
+        visible: root.hud-visible || top-hud-ta.has-hover || hud-ta.has-hover;
+        x: 24px;
+        y: parent.height - 66px;
+        width: parent.width - 48px;
+        height: 54px;
+        border-radius: Tokens.radius-md;
+        background: #141419EE;
+        border-width: 1px;
+        border-color: Tokens.border;
+
+        hud-ta := TouchArea {
+            width: 100%;
+            height: 100%;
+            changed has-hover => {
+                if (!self.has-hover && root.view-mode == 3 && !top-hud-ta.has-hover) {
+                    root.hud-visible = false;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+
+            Rectangle {
+                width: 78px;
+                height: 32px;
+                y: 11px;
+                border-radius: Tokens.radius-sm;
+                background: exit-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                Text {
+                    text: "返回 Esc";
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                exit-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.exit-reader(); }
+                }
+            }
+
+            Text {
+                text: (root.current-page + 1) + " / " + root.total-pages;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-md;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            page-slider := Slider {
+                horizontal-stretch: 1;
+                minimum: 0;
+                maximum: Math.max(1, root.total-pages - 1);
+                value: root.current-page;
+                changed(val) => {
+                    let target = Math.round(val);
+                    if (target != root.current-page) {
+                        root.jump-to-page(target);
+                    }
+                }
+            }
+
+            // Explicit Zoom Controls (- / 100% / +)
+            HorizontalLayout {
+                y: 11px;
+                height: 32px;
+                spacing: 4px;
+                Rectangle {
+                    width: 28px;
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: zo-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    Text { text: "-"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    zo-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(-0.15); } }
+                }
+                Rectangle {
+                    width: 54px;
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: zr-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    Text { text: Math.round(root.zoom-factor * 100) + "%"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-xs; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    zr-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-reset(); } }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: zi-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    Text { text: "+"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    zi-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(0.15); } }
+                }
+            }
+
+            Text {
+                text: root.format-badge;
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-xs;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                width: 90px;
+                height: 32px;
+                y: 11px;
+                border-radius: Tokens.radius-sm;
+                background: mode-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                Text {
+                    text: root.view-mode == 0 ? "適應寬度"
+                        : root.view-mode == 1 ? "適應高度"
+                        : root.view-mode == 2 ? "日漫雙頁"
+                        : "縱向條漫";
+                    color: Tokens.accent;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                mode-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.cycle-view-mode(); }
+                }
+            }
+        }
+    }
+}

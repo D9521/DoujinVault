@@ -1,0 +1,614 @@
+// Root MainWindow assembling Library (0), Detail (1), Reader (2), Taxonomy Directory (3), and Settings Overlay.
+
+import { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem } from "tokens.slint";
+import { LibraryView } from "library.slint";
+import { DetailView } from "detail.slint";
+import { ReaderView } from "reader.slint";
+import { TaxonomyView } from "taxonomy.slint";
+import { SettingsOverlay } from "settings.slint";
+
+export { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem }
+
+export component MainWindow inherits Window {
+    title: "DoujinVault — 本地原生同人本管理與閱讀器";
+    icon: @image-url("../assets/app_icon.png");
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    min-width: 960px;
+    min-height: 620px;
+    background: Tokens.bg-window;
+    default-font-family: Tokens.font-family;
+    default-font-size: Tokens.font-md;
+
+    // 0 = Library Home, 1 = Book Detail, 2 = Native Reader, 3 = Taxonomy Directory
+    in-out property <int> active-view: 0;
+    in-out property <bool> show-settings: false;
+    in-out property <string> toast-message: "";
+
+    // ── Library State ────────────────────────────────────────────────────────
+    in-out property <string> search-text: "";
+    in property <[AutocompleteItem]> autocomplete-items;
+    in property <int> sort-order: 0;
+    in property <int> active-scope: 0;
+    in property <int> active-collection-id: -1;
+    in property <int> total-books: 0;
+    in property <int> recent-books: 0;
+    in property <int> unmatched-books: 0;
+    in property <int> pending-unmatched-books: 0;
+    in property <int> not-found-books: 0;
+    in property <int> filtered-count: 0;
+    in property <bool> is-scanning: false;
+    in property <string> scan-status-text: "";
+    in property <bool> is-batch-matching: false;
+    in-out property <string> batch-match-text: "";
+    in property <int> batch-status-kind: 0;
+    in property <bool> has-batch-log: false;
+    in property <[CollectionItem]> collections;
+    in property <[TagChipData]> popular-parodies;
+    in property <[TagChipData]> popular-artists;
+    in property <[TagChipData]> popular-languages;
+    in property <[GridRowData]> grid-rows;
+    in property <int> grid-columns: 5;
+    in property <int> library-card-density: 1;
+    in property <int> library-cover-fit: 0;
+
+    // ── Taxonomy Directory State ─────────────────────────────────────────────
+    in property <int> taxonomy-category: 0;
+    in property <int> taxonomy-sort: 0;
+    in-out property <string> taxonomy-filter: "";
+    in property <int> taxonomy-total: 0;
+    in property <[TaxonomyRowData]> taxonomy-rows;
+
+    // ── Detail State ─────────────────────────────────────────────────────────
+    in property <int> detail-book-id: -1;
+    in property <string> detail-title: "";
+    in property <string> detail-title-jp: "";
+    in property <string> detail-gallery-id: "";
+    in property <string> detail-source-url: "";
+    in property <string> detail-raw-filename: "";
+    in property <string> detail-file-path: "";
+    in property <string> detail-cover-sha1: "";
+    in property <string> detail-artists-copy-text: "";
+    in property <string> detail-format-badge: "";
+    in property <string> detail-file-size: "";
+    in property <string> detail-imported-date: "";
+    in property <int> detail-page-count: 0;
+    in property <int> detail-last-read-page: 0;
+    in property <int> detail-rating: 0;
+    in property <bool> detail-nh-not-found: false;
+    in property <bool> detail-has-content-tags: false;
+    in property <int> detail-custom-source-count: 0;
+    in property <bool> detail-has-prev-book: false;
+    in property <bool> detail-has-next-book: false;
+    in property <image> detail-cover;
+    in property <[TagGroupData]> detail-tag-groups;
+    in property <[CollectionRowData]> detail-collection-rows;
+    in property <[PageThumbRow]> detail-thumb-rows;
+    in-out property <string> detail-url-input: "";
+    in property <bool> detail-is-fetching: false;
+    in property <bool> detail-show-candidates: false;
+    in property <[CandidateItem]> detail-candidates;
+    in-out property <bool> detail-show-manual-editor: false;
+    in-out property <string> detail-manual-title: "";
+    in-out property <string> detail-manual-title-jp: "";
+    in-out property <string> detail-manual-source-url: "";
+    in-out property <int> detail-manual-lang-badge-index: 0;
+    in property <int> detail-manual-tag-count: 0;
+    in-out property <int> detail-manual-selected-ns-index: 4;
+    in-out property <string> detail-manual-tag-input: "";
+    in property <[TagRowData]> detail-manual-suggestion-rows;
+    in property <[TagGroupData]> detail-manual-editor-tag-groups;
+    in-out property <bool> detail-manual-batch-mode: false;
+    in-out property <string> detail-manual-tags: "";
+
+    // ── Reader State ─────────────────────────────────────────────────────────
+    in property <string> reader-book-title: "";
+    in property <string> reader-format-badge: "";
+    in property <int> reader-current-page: 0;
+    in property <int> reader-total-pages: 1;
+    in property <int> reader-view-mode: 0;
+    in property <float> reader-zoom: 1.0;
+    in property <float> reader-scroll-y: 0.0;
+    in property <float> reader-pan-x: 0.0;
+    in property <float> reader-content-w: 1000.0;
+    in property <float> reader-content-h: 1400.0;
+    in property <float> reader-dpi-scale: 1.0;
+    in property <float> reader-double-primary-w: 600.0;
+    in property <float> reader-double-primary-h: 860.0;
+    in property <float> reader-double-secondary-w: 600.0;
+    in property <float> reader-double-secondary-h: 860.0;
+    in property <int> reader-edge-feedback: 0;
+    in property <image> reader-primary-image;
+    in property <image> reader-secondary-image;
+    in property <bool> reader-show-secondary: false;
+    in property <[StripPageItem]> reader-strip-pages;
+
+    // ── Settings State ───────────────────────────────────────────────────────
+    in-out property <int> settings-active-tab: 0;
+    in property <[LibraryRootItem]> settings-roots;
+    in property <[CustomSourceItem]> settings-custom-sources;
+    in property <int> settings-zip-count: 0;
+    in-out property <bool> settings-show-zip-confirm: false;
+    in-out property <bool> settings-auto-scan-on-startup: false;
+    in property <string> settings-data-dir-path: "";
+    in-out property <int> settings-card-density: 1;
+    in-out property <int> settings-cover-fit: 0;
+    in-out property <int> settings-default-sort-order: 0;
+    in-out property <int> settings-title-display-mode: 0;
+    in-out property <int> settings-thumb-quality: 1;
+    in property <string> settings-thumb-cache-stats: "";
+    in property <bool> settings-is-rebuilding-thumbs: false;
+    in property <string> settings-thumb-rebuild-status: "";
+    in-out property <string> settings-nh-api-key: "";
+    in-out property <string> settings-offline-db: "";
+    in-out property <string> settings-eh-dict: "";
+    in-out property <int> settings-proxy-mode: 0;
+    in-out property <string> settings-proxy: "";
+    in property <string> settings-detected-proxy: "";
+    in property <bool> settings-is-testing-net: false;
+    in property <string> settings-net-test-status: "";
+    in property <bool> settings-net-test-ok: false;
+    in-out property <int> settings-batch-interval-preset: 1;
+    in-out property <bool> settings-auto-fallback-ehentai: true;
+    in-out property <int> settings-view-mode: 0;
+    in-out property <int> settings-direction: 0;
+    in-out property <int> settings-sensitivity: 0;
+    in-out property <bool> settings-double-page-single-cover: true;
+    in-out property <int> settings-cache-mb: 256;
+    in-out property <int> settings-preload-pages: 2;
+    in-out property <int> settings-reader-resize-filter: 0;
+    in-out property <bool> settings-reader-upscale-small-pages: true;
+    in-out property <int> settings-reader-sharpen: 0;
+    in-out property <int> settings-renderer-backend: 0;
+
+    // ── Callbacks ────────────────────────────────────────────────────────────
+    callback search-edited(string);
+    callback search-submitted(string);
+    callback autocomplete-selected(string);
+    callback set-sort-order(int);
+    callback reset-to-home();
+    callback set-scope(int, int);
+    callback open-taxonomy(int);
+    callback open-random-book();
+    callback trigger-scan();
+    callback toggle-batch-match();
+    callback batch-match-not-found();
+    callback retry-smart-match-not-found();
+    callback dismiss-batch-status();
+    callback open-batch-log();
+    callback copy-batch-status();
+    callback open-book(int);
+    callback toggle-favorite(int);
+    callback create-collection(string);
+    callback rename-collection(int, string);
+    callback delete-collection(int);
+    callback quick-tag-clicked(string, string);
+    callback grid-width-changed(int);
+
+    callback taxonomy-go-back();
+    callback taxonomy-select-category(int);
+    callback taxonomy-set-sort(int);
+    callback taxonomy-filter-changed(string);
+    callback taxonomy-tag-selected(string, string);
+
+    callback detail-go-back();
+    callback detail-navigate-prev();
+    callback detail-navigate-next();
+    callback detail-copy-title();
+    callback detail-copy-text(string, string);
+    callback detail-copy-all-info();
+    callback detail-copy-tag-group(string);
+    callback detail-open-source-url();
+    callback detail-start-reading(int);
+    callback detail-set-rating(int);
+    callback detail-toggle-collection(int);
+    callback detail-open-folder();
+    callback detail-tag-clicked(string, string, int);
+    callback detail-import-url(string);
+    callback detail-auto-search();
+    callback detail-search-ehentai();
+    callback detail-search-third-party();
+    callback detail-apply-candidate(int);
+    callback detail-close-candidates();
+    callback detail-open-manual-editor();
+    callback detail-editor-select-namespace(int);
+    callback detail-editor-tag-input-changed(string);
+    callback detail-editor-add-tag(string);
+    callback detail-editor-pick-suggestion(string, string);
+    callback detail-editor-remove-tag(string, string);
+    callback detail-editor-toggle-batch-mode(bool, string);
+    callback detail-editor-parse-filename();
+    callback detail-save-manual-metadata(string, string, string, int, bool, string);
+    callback detail-scrolled(float, float, float);
+
+    callback reader-viewport-resized(float, float);
+    callback reader-wheel-scrolled(float, bool, float, float);
+    callback reader-drag-delta(float, float, float, float);
+    callback reader-edge-clicked(bool);
+    callback reader-key-arrow-left();
+    callback reader-key-arrow-right();
+    callback reader-key-next();
+    callback reader-key-prev();
+    callback reader-zoom-step(float);
+    callback reader-zoom-reset();
+    callback reader-set-view-mode(int);
+    callback reader-cycle-view-mode();
+    callback reader-toggle-fullscreen();
+    callback reader-jump-page(int);
+    callback reader-strip-scrolled(float, float);
+    callback reader-exit();
+
+    callback settings-opened();
+    callback settings-add-root();
+    callback settings-remove-root(int);
+    callback settings-request-zip-rename();
+    callback settings-confirm-zip-rename();
+    callback settings-open-data-dir();
+    callback settings-toggle-rebuild-thumbs();
+    callback settings-cleanup-orphan-thumbs();
+    callback settings-browse-offline-db();
+    callback settings-run-offline-match();
+    callback settings-browse-eh-dict();
+    callback settings-apply-eh-dict();
+    callback settings-add-custom-source(string, string, string);
+    callback settings-remove-custom-source(int);
+    callback settings-test-network();
+    callback settings-save();
+
+    public function focus-reader-view() {
+        reader-view.focus-reader();
+    }
+
+    public function scroll-reader-strip-to-page(page: int) {
+        reader-view.scroll-strip-to-page(page);
+    }
+
+    public function get-reader-strip-scroll-y() -> float {
+        return reader-view.get-strip-scroll-y();
+    }
+
+    public function get-reader-strip-content-height() -> float {
+        return reader-view.get-strip-content-height();
+    }
+
+    public function focus-main-keys() {
+        global-keys.focus();
+    }
+
+    global-keys := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                if (root.show-settings) {
+                    root.settings-show-zip-confirm = false;
+                    root.show-settings = false;
+                    return accept;
+                }
+                if (root.active-view == 1) {
+                    if (root.detail-show-candidates) {
+                        root.detail-close-candidates();
+                    } else if (root.detail-show-manual-editor) {
+                        root.detail-show-manual-editor = false;
+                    } else {
+                        root.detail-go-back();
+                    }
+                    return accept;
+                }
+                if (root.active-view == 3) {
+                    root.taxonomy-go-back();
+                    return accept;
+                }
+                if (root.active-view == 0) {
+                    if (library-view.dismiss-popups()) {
+                        return accept;
+                    }
+                }
+            }
+            return reject;
+        }
+
+        // View A: Library Home (kept mounted so scroll offset & sidebar state persist across views!)
+        library-view := LibraryView {
+            visible: root.active-view == 0;
+            width: 100%;
+            height: 100%;
+            search-text <=> root.search-text;
+            autocomplete-items: root.autocomplete-items;
+            sort-order: root.sort-order;
+            active-scope: root.active-scope;
+            active-collection-id: root.active-collection-id;
+            total-books: root.total-books;
+            recent-books: root.recent-books;
+            unmatched-books: root.unmatched-books;
+            pending-unmatched-books: root.pending-unmatched-books;
+            not-found-books: root.not-found-books;
+            filtered-count: root.filtered-count;
+            is-scanning: root.is-scanning;
+            scan-status-text: root.scan-status-text;
+            is-batch-matching: root.is-batch-matching;
+            batch-match-text <=> root.batch-match-text;
+            batch-status-kind: root.batch-status-kind;
+            has-batch-log: root.has-batch-log;
+            collections: root.collections;
+            popular-parodies: root.popular-parodies;
+            popular-artists: root.popular-artists;
+            popular-languages: root.popular-languages;
+            grid-rows: root.grid-rows;
+            grid-columns: root.grid-columns;
+            card-density: root.library-card-density;
+            cover-fit: root.library-cover-fit;
+
+            search-edited(t) => { root.search-edited(t); }
+            search-submitted(t) => { root.search-submitted(t); }
+            autocomplete-selected(tok) => { root.autocomplete-selected(tok); }
+            set-sort-order(s) => { root.set-sort-order(s); }
+            reset-to-home => { root.reset-to-home(); }
+            set-scope(sc, cid) => { root.set-scope(sc, cid); }
+            open-taxonomy(cat) => { root.open-taxonomy(cat); }
+            open-random-book => { root.open-random-book(); }
+            trigger-scan => { root.trigger-scan(); }
+            toggle-batch-match => { root.toggle-batch-match(); }
+            batch-match-not-found => { root.batch-match-not-found(); }
+            retry-smart-match-not-found => { root.retry-smart-match-not-found(); }
+            dismiss-batch-status => { root.dismiss-batch-status(); }
+            open-batch-log => { root.open-batch-log(); }
+            copy-batch-status => { root.copy-batch-status(); }
+            open-settings => {
+                root.settings-opened();
+                root.show-settings = true;
+                global-keys.focus();
+            }
+            open-book(id) => { root.open-book(id); }
+            toggle-favorite(id) => { root.toggle-favorite(id); }
+            create-collection(name) => { root.create-collection(name); }
+            rename-collection(id, name) => { root.rename-collection(id, name); }
+            delete-collection(id) => { root.delete-collection(id); }
+            quick-tag-clicked(ns, name) => { root.quick-tag-clicked(ns, name); }
+            grid-width-changed(w) => { root.grid-width-changed(w); }
+        }
+
+        // View B: Book Detail (lazy-mounted)
+        if root.active-view == 1 : DetailView {
+            width: 100%;
+            height: 100%;
+            book-id: root.detail-book-id;
+            title: root.detail-title;
+            title-jp: root.detail-title-jp;
+            gallery-id-badge: root.detail-gallery-id;
+            source-url: root.detail-source-url;
+            raw-filename: root.detail-raw-filename;
+            file-path: root.detail-file-path;
+            cover-sha1: root.detail-cover-sha1;
+            artists-copy-text: root.detail-artists-copy-text;
+            format-badge: root.detail-format-badge;
+            file-size-text: root.detail-file-size;
+            imported-date-text: root.detail-imported-date;
+            page-count: root.detail-page-count;
+            last-read-page: root.detail-last-read-page;
+            rating: root.detail-rating;
+            nh-not-found: root.detail-nh-not-found;
+            has-content-tags: root.detail-has-content-tags;
+            custom-source-count: root.detail-custom-source-count;
+            has-prev-book: root.detail-has-prev-book;
+            has-next-book: root.detail-has-next-book;
+            cover: root.detail-cover;
+            tag-groups: root.detail-tag-groups;
+            collection-rows: root.detail-collection-rows;
+            thumb-rows: root.detail-thumb-rows;
+            quick-url-input <=> root.detail-url-input;
+            is-fetching-meta: root.detail-is-fetching;
+            show-candidates: root.detail-show-candidates;
+            candidates: root.detail-candidates;
+            show-manual-editor <=> root.detail-show-manual-editor;
+            manual-title-text <=> root.detail-manual-title;
+            manual-title-jp-text <=> root.detail-manual-title-jp;
+            manual-source-url-text <=> root.detail-manual-source-url;
+            manual-lang-badge-index <=> root.detail-manual-lang-badge-index;
+            manual-tag-count: root.detail-manual-tag-count;
+            manual-selected-ns-index <=> root.detail-manual-selected-ns-index;
+            manual-tag-input-text <=> root.detail-manual-tag-input;
+            manual-suggestion-rows: root.detail-manual-suggestion-rows;
+            manual-editor-tag-groups: root.detail-manual-editor-tag-groups;
+            manual-batch-mode <=> root.detail-manual-batch-mode;
+            manual-tags-text <=> root.detail-manual-tags;
+
+            go-back => { root.detail-go-back(); }
+            navigate-prev-book => { root.detail-navigate-prev(); }
+            navigate-next-book => { root.detail-navigate-next(); }
+            copy-title => { root.detail-copy-title(); }
+            copy-text(txt, lbl) => { root.detail-copy-text(txt, lbl); }
+            copy-all-info => { root.detail-copy-all-info(); }
+            copy-tag-group(grp) => { root.detail-copy-tag-group(grp); }
+            open-source-url => { root.detail-open-source-url(); }
+            start-reading(p) => { root.detail-start-reading(p); }
+            set-rating(r) => { root.detail-set-rating(r); }
+            toggle-collection(cid) => { root.detail-toggle-collection(cid); }
+            open-folder => { root.detail-open-folder(); }
+            tag-clicked(ns, name, mode) => { root.detail-tag-clicked(ns, name, mode); }
+            import-by-url(u) => { root.detail-import-url(u); }
+            auto-search-match => { root.detail-auto-search(); }
+            search-ehentai => { root.detail-search-ehentai(); }
+            search-third-party => { root.detail-search-third-party(); }
+            open-settings => {
+                root.settings-opened();
+                root.show-settings = true;
+                global-keys.focus();
+            }
+            apply-candidate(idx) => { root.detail-apply-candidate(idx); }
+            close-candidates => { root.detail-close-candidates(); }
+            open-manual-editor => { root.detail-open-manual-editor(); }
+            editor-select-namespace(idx) => { root.detail-editor-select-namespace(idx); }
+            editor-tag-input-changed(txt) => { root.detail-editor-tag-input-changed(txt); }
+            editor-add-tag(txt) => { root.detail-editor-add-tag(txt); }
+            editor-pick-suggestion(ns, name) => { root.detail-editor-pick-suggestion(ns, name); }
+            editor-remove-tag(ns, name) => { root.detail-editor-remove-tag(ns, name); }
+            editor-toggle-batch-mode(to-batch, txt) => { root.detail-editor-toggle-batch-mode(to-batch, txt); }
+            editor-parse-filename => { root.detail-editor-parse-filename(); }
+            save-manual-metadata(t, tjp, url, lang-idx, batch-mode, batch-txt) => {
+                root.detail-save-manual-metadata(t, tjp, url, lang-idx, batch-mode, batch-txt);
+            }
+            detail-scrolled(sy, vh, gy) => { root.detail-scrolled(sy, vh, gy); }
+        }
+
+        // View C: Native Distraction-Free Reader
+        reader-view := ReaderView {
+            visible: root.active-view == 2;
+            width: 100%;
+            height: 100%;
+            book-title: root.reader-book-title;
+            format-badge: root.reader-format-badge;
+            current-page: root.reader-current-page;
+            total-pages: root.reader-total-pages;
+            view-mode: root.reader-view-mode;
+            zoom-factor: root.reader-zoom;
+            scroll-y: root.reader-scroll-y;
+            pan-x: root.reader-pan-x;
+            content-width: root.reader-content-w;
+            content-height: root.reader-content-h;
+            dpi-scale: root.reader-dpi-scale;
+            double-primary-width: root.reader-double-primary-w;
+            double-primary-height: root.reader-double-primary-h;
+            double-secondary-width: root.reader-double-secondary-w;
+            double-secondary-height: root.reader-double-secondary-h;
+            edge-feedback: root.reader-edge-feedback;
+            primary-image: root.reader-primary-image;
+            secondary-image: root.reader-secondary-image;
+            show-secondary-image: root.reader-show-secondary;
+            strip-pages: root.reader-strip-pages;
+
+            viewport-resized(w, h) => { root.reader-viewport-resized(w, h); }
+            wheel-scrolled(dy, ctrl, w, h) => { root.reader-wheel-scrolled(dy, ctrl, w, h); }
+            drag-delta(dx, dy, w, h) => { root.reader-drag-delta(dx, dy, w, h); }
+            edge-clicked(is-right) => { root.reader-edge-clicked(is-right); }
+            key-arrow-left => { root.reader-key-arrow-left(); }
+            key-arrow-right => { root.reader-key-arrow-right(); }
+            key-flip-next => { root.reader-key-next(); }
+            key-flip-prev => { root.reader-key-prev(); }
+            zoom-step(d) => { root.reader-zoom-step(d); }
+            zoom-reset => { root.reader-zoom-reset(); }
+            set-view-mode(m) => { root.reader-set-view-mode(m); }
+            cycle-view-mode => { root.reader-cycle-view-mode(); }
+            toggle-fullscreen => { root.reader-toggle-fullscreen(); }
+            jump-to-page(p) => { root.reader-jump-page(p); }
+            strip-scrolled(y, ch) => { root.reader-strip-scrolled(y, ch); }
+            exit-reader => { root.reader-exit(); }
+        }
+
+        // View D: nhentai Taxonomy Directory Browser (lazy-mounted)
+        if root.active-view == 3 : TaxonomyView {
+            width: 100%;
+            height: 100%;
+            active-category: root.taxonomy-category;
+            sort-mode: root.taxonomy-sort;
+            filter-text <=> root.taxonomy-filter;
+            total-items: root.taxonomy-total;
+            rows: root.taxonomy-rows;
+
+            go-back => { root.taxonomy-go-back(); }
+            select-category(cat) => { root.taxonomy-select-category(cat); }
+            set-sort-mode(m) => { root.taxonomy-set-sort(m); }
+            filter-changed(f) => { root.taxonomy-filter-changed(f); }
+            tag-selected(ns, n) => { root.taxonomy-tag-selected(ns, n); }
+        }
+
+        // 4-Tab Streamlined Settings Overlay (lazy-mounted)
+        if root.show-settings : SettingsOverlay {
+            width: 100%;
+            height: 100%;
+            active-tab <=> root.settings-active-tab;
+            library-roots: root.settings-roots;
+            custom-sources: root.settings-custom-sources;
+            zip-book-count: root.settings-zip-count;
+            show-zip-confirm: root.settings-show-zip-confirm;
+            is-scanning: root.is-scanning;
+            auto-scan-on-startup <=> root.settings-auto-scan-on-startup;
+            data-dir-path: root.settings-data-dir-path;
+            has-batch-log: root.has-batch-log;
+            card-density <=> root.settings-card-density;
+            cover-fit <=> root.settings-cover-fit;
+            default-sort-order <=> root.settings-default-sort-order;
+            title-display-mode <=> root.settings-title-display-mode;
+            thumb-quality <=> root.settings-thumb-quality;
+            thumb-cache-stats-text: root.settings-thumb-cache-stats;
+            is-rebuilding-thumbs: root.settings-is-rebuilding-thumbs;
+            thumb-rebuild-status-text: root.settings-thumb-rebuild-status;
+            nhentai-api-key <=> root.settings-nh-api-key;
+            offline-db-path <=> root.settings-offline-db;
+            eh-translation-path <=> root.settings-eh-dict;
+            proxy-mode <=> root.settings-proxy-mode;
+            proxy-url <=> root.settings-proxy;
+            detected-system-proxy: root.settings-detected-proxy;
+            is-testing-network: root.settings-is-testing-net;
+            network-test-status: root.settings-net-test-status;
+            network-test-ok: root.settings-net-test-ok;
+            batch-interval-preset <=> root.settings-batch-interval-preset;
+            auto-fallback-ehentai <=> root.settings-auto-fallback-ehentai;
+            default-view-mode <=> root.settings-view-mode;
+            reading-direction <=> root.settings-direction;
+            edge-sensitivity <=> root.settings-sensitivity;
+            double-page-single-cover <=> root.settings-double-page-single-cover;
+            page-cache-mb <=> root.settings-cache-mb;
+            preload-pages <=> root.settings-preload-pages;
+            reader-resize-filter <=> root.settings-reader-resize-filter;
+            reader-upscale-small-pages <=> root.settings-reader-upscale-small-pages;
+            reader-sharpen <=> root.settings-reader-sharpen;
+            renderer-backend <=> root.settings-renderer-backend;
+
+            close-settings => {
+                root.settings-show-zip-confirm = false;
+                root.show-settings = false;
+            }
+            add-library-root => { root.settings-add-root(); }
+            remove-library-root(id) => { root.settings-remove-root(id); }
+            trigger-scan => { root.trigger-scan(); }
+            request-zip-rename => { root.settings-request-zip-rename(); }
+            confirm-zip-rename => {
+                root.settings-show-zip-confirm = false;
+                root.settings-confirm-zip-rename();
+            }
+            cancel-zip-rename => { root.settings-show-zip-confirm = false; }
+            open-data-dir => { root.settings-open-data-dir(); }
+            open-batch-log => { root.open-batch-log(); }
+            toggle-rebuild-thumbs => { root.settings-toggle-rebuild-thumbs(); }
+            cleanup-orphan-thumbs => { root.settings-cleanup-orphan-thumbs(); }
+            browse-offline-db => { root.settings-browse-offline-db(); }
+            run-offline-match => { root.settings-run-offline-match(); }
+            browse-eh-translation => { root.settings-browse-eh-dict(); }
+            apply-eh-translation => { root.settings-apply-eh-dict(); }
+            add-custom-source(n, u, k) => { root.settings-add-custom-source(n, u, k); }
+            remove-custom-source(id) => { root.settings-remove-custom-source(id); }
+            test-network-connection => { root.settings-test-network(); }
+            save-settings => { root.settings-save(); }
+        }
+    }
+
+    // Readable Toast Notification Banner (auto-dismisses + click to close)
+    if root.toast-message != "" : Rectangle {
+        x: parent.width - self.width - 20px;
+        y: parent.height - 62px;
+        width: Math.min(540px, parent.width - 40px);
+        height: 42px;
+        border-radius: Tokens.radius-md;
+        background: #23232DF5;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        Text {
+            x: 14px;
+            width: parent.width - 28px;
+            height: parent.height;
+            text: root.toast-message;
+            color: Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toast-message = ""; }
+        }
+    }
+}
