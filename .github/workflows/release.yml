@@ -1,0 +1,88 @@
+name: Release Windows x64
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Clippy (zero warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace test suite
+        run: cargo test --workspace
+
+      - name: Build Release binary
+        run: cargo build --release --locked
+
+      - name: Package Windows x64 ZIP & SHA-256 checksums
+        id: package
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v0.2.0-manual" }
+          $stageDir = Join-Path $env:RUNNER_TEMP "doujinvault-stage"
+          $distDir = Join-Path $PWD "dist"
+          New-Item -ItemType Directory -Force -Path $stageDir, $distDir | Out-Null
+
+          Copy-Item "target\release\doujinvault.exe" (Join-Path $stageDir "doujinvault.exe")
+          Copy-Item "README.md" (Join-Path $stageDir "README.md")
+          Copy-Item "LICENSE" (Join-Path $stageDir "LICENSE")
+
+          $zipName = "DoujinVault-$tag-windows-x64.zip"
+          $zipPath = Join-Path $distDir $zipName
+          Compress-Archive -Path "$stageDir\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          $exeName = "doujinvault-$tag-windows-x64.exe"
+          $exeCopy = Join-Path $distDir $exeName
+          Copy-Item "target\release\doujinvault.exe" $exeCopy
+
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $exeHash = (Get-FileHash $exeCopy -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$zipHash  $zipName"
+            "$exeHash  $exeName"
+          ) | Set-Content -Encoding ascii (Join-Path $distDir "SHA256SUMS.txt")
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "exe_name=$exeName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DoujinVault ${{ steps.package.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## 下載與使用方式（Windows 64 位元）
+
+            1. 下載下方 **`${{ steps.package.outputs.zip_name }}`** 並解壓縮（或直接下載獨立執行檔 `${{ steps.package.outputs.exe_name }}`）。
+            2. 雙擊 `doujinvault.exe` 即可開啟，無需安裝任何額外執行環境。
+            3. 點擊右上角「設定」加入漫畫資料夾並按「立即掃描」，即可開始整理與閱讀！
+
+            > 如需開啟可攜隨身碟模式，在 `doujinvault.exe` 同目錄建立一個空白 `portable` 檔案即可。
+            > 本軟體以 GNU GPL v3.0 開源釋出。
+          files: |
+            dist/${{ steps.package.outputs.zip_name }}
+            dist/${{ steps.package.outputs.exe_name }}
+            dist/SHA256SUMS.txt
