@@ -23,16 +23,13 @@ type FpdfBitmap = *mut c_void;
 const FPDF_BITMAP_BGRA: c_int = 4;
 const FPDF_ANNOT: c_int = 0x01;
 const DEFAULT_COVER_WIDTH: u32 = 360;
+const MAX_PDF_RENDER_PIXELS: f64 = 24_000_000.0;
 
 #[repr(C)]
 struct FpdfFileAccess {
     file_len: c_ulong,
-    get_block: extern "C" fn(
-        param: *mut c_void,
-        position: c_ulong,
-        buf: *mut u8,
-        size: c_ulong,
-    ) -> c_int,
+    get_block:
+        extern "C" fn(param: *mut c_void, position: c_ulong, buf: *mut u8, size: c_ulong) -> c_int,
     param: *mut c_void,
 }
 
@@ -61,19 +58,16 @@ extern "C" fn pdf_read_block(
 }
 
 struct PdfiumApi {
+    // Retained for process lifetime inside `PDFIUM_RUNTIME` `OnceLock`.
     _lib: Library,
-    init_library: unsafe extern "C" fn(),
-    destroy_library: unsafe extern "C" fn(),
-    load_custom_document:
-        unsafe extern "C" fn(*mut FpdfFileAccess, *const c_char) -> FpdfDocument,
+    load_custom_document: unsafe extern "C" fn(*mut FpdfFileAccess, *const c_char) -> FpdfDocument,
     close_document: unsafe extern "C" fn(FpdfDocument),
     get_page_count: unsafe extern "C" fn(FpdfDocument) -> c_int,
     load_page: unsafe extern "C" fn(FpdfDocument, c_int) -> FpdfPage,
     close_page: unsafe extern "C" fn(FpdfPage),
     get_page_width: unsafe extern "C" fn(FpdfPage) -> f64,
     get_page_height: unsafe extern "C" fn(FpdfPage) -> f64,
-    bitmap_create_ex:
-        unsafe extern "C" fn(c_int, c_int, c_int, *mut c_void, c_int) -> FpdfBitmap,
+    bitmap_create_ex: unsafe extern "C" fn(c_int, c_int, c_int, *mut c_void, c_int) -> FpdfBitmap,
     bitmap_fill_rect: unsafe extern "C" fn(FpdfBitmap, c_int, c_int, c_int, c_int, c_ulong),
     render_page_bitmap:
         unsafe extern "C" fn(FpdfBitmap, FpdfPage, c_int, c_int, c_int, c_int, c_int, c_int),
@@ -82,13 +76,6 @@ struct PdfiumApi {
 
 // SAFETY: Access to `PdfiumApi` is strictly serialized behind a global `Mutex`.
 unsafe impl Send for PdfiumApi {}
-
-impl Drop for PdfiumApi {
-    fn drop(&mut self) {
-        // SAFETY: `init_library` succeeded when constructing `PdfiumApi`.
-        unsafe { (self.destroy_library)() };
-    }
-}
 
 impl PdfiumApi {
     fn try_load(candidates: &[PathBuf]) -> Result<Self, Vec<String>> {
@@ -113,11 +100,12 @@ impl PdfiumApi {
         // SAFETY: Symbol signatures match the official PDFium C ABI (`fpdfview.h`).
         unsafe {
             let init_library = *lib.get::<unsafe extern "C" fn()>(b"FPDF_InitLibrary\0")?;
-            let destroy_library = *lib.get::<unsafe extern "C" fn()>(b"FPDF_DestroyLibrary\0")?;
-            let load_custom_document = *lib
-                .get::<unsafe extern "C" fn(*mut FpdfFileAccess, *const c_char) -> FpdfDocument>(
-                    b"FPDF_LoadCustomDocument\0",
-                )?;
+            let load_custom_document = *lib.get::<unsafe extern "C" fn(
+                *mut FpdfFileAccess,
+                *const c_char,
+            ) -> FpdfDocument>(
+                b"FPDF_LoadCustomDocument\0"
+            )?;
             let close_document =
                 *lib.get::<unsafe extern "C" fn(FpdfDocument)>(b"FPDF_CloseDocument\0")?;
             let get_page_count =
@@ -136,8 +124,8 @@ impl PdfiumApi {
                 *mut c_void,
                 c_int,
             ) -> FpdfBitmap>(b"FPDFBitmap_CreateEx\0")?;
-            let bitmap_fill_rect = *lib
-                .get::<unsafe extern "C" fn(FpdfBitmap, c_int, c_int, c_int, c_int, c_ulong)>(
+            let bitmap_fill_rect =
+                *lib.get::<unsafe extern "C" fn(FpdfBitmap, c_int, c_int, c_int, c_int, c_ulong)>(
                     b"FPDFBitmap_FillRect\0",
                 )?;
             let render_page_bitmap = *lib.get::<unsafe extern "C" fn(
@@ -152,13 +140,9 @@ impl PdfiumApi {
             )>(b"FPDF_RenderPageBitmap\0")?;
             let bitmap_destroy =
                 *lib.get::<unsafe extern "C" fn(FpdfBitmap)>(b"FPDFBitmap_Destroy\0")?;
-
             init_library();
-
             Ok(Self {
                 _lib: lib,
-                init_library,
-                destroy_library,
                 load_custom_document,
                 close_document,
                 get_page_count,
@@ -186,17 +170,12 @@ fn default_dll_candidates() -> Vec<PathBuf> {
         "libpdfium.so"
     };
 
+    // Only search beside the trusted executable to avoid CWD DLL hijacking (CWE-427).
     let mut out = Vec::new();
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
         out.push(dir.join(dll_name));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        let p = cwd.join(dll_name);
-        if !out.contains(&p) {
-            out.push(p);
-        }
     }
     out
 }
@@ -221,25 +200,36 @@ pub fn is_pdfium_available() -> bool {
 
 pub struct PdfContainer {
     doc: FpdfDocument,
-    // Keep file and FpdfFileAccess pinned on heap for the entire document lifetime.
-    _file: Box<File>,
-    _access: Box<FpdfFileAccess>,
+    // Raw heap allocations kept alive without retagging until after `FPDF_CloseDocument`.
+    file_ptr: *mut File,
+    access_ptr: *mut FpdfFileAccess,
     page_count: usize,
 }
 
-// SAFETY: `PdfContainer` only touches `doc` while holding the global `PDFIUM_RUNTIME` mutex.
+// SAFETY: `PdfContainer` only touches `doc`, `file_ptr`, and `access_ptr` while
+// holding the global `PDFIUM_RUNTIME` mutex (or exclusively in `Drop`).
 unsafe impl Send for PdfContainer {}
 
 impl Drop for PdfContainer {
     fn drop(&mut self) {
         if !self.doc.is_null()
             && let Ok(mutex) = get_pdfium()
-            && let Ok(api) = mutex.lock()
         {
-            // SAFETY: `self.doc` is valid and closed exactly once before `_file` drops.
+            let api = mutex.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: `self.doc` is valid and closed once before freeing `access_ptr`/`file_ptr`.
             unsafe { (api.close_document)(self.doc) };
         }
         self.doc = ptr::null_mut();
+        if !self.access_ptr.is_null() {
+            // SAFETY: Allocated with `Box::into_raw` in `open`; PDFium no longer references it.
+            unsafe { drop(Box::from_raw(self.access_ptr)) };
+            self.access_ptr = ptr::null_mut();
+        }
+        if !self.file_ptr.is_null() {
+            // SAFETY: Allocated with `Box::into_raw` in `open`; PDFium no longer references it.
+            unsafe { drop(Box::from_raw(self.file_ptr)) };
+            self.file_ptr = ptr::null_mut();
+        }
     }
 }
 
@@ -252,42 +242,42 @@ impl PdfContainer {
             ArchiveError::CorruptArchive(format!("PDF 檔案過大: {}", path.display()))
         })?;
 
-        let mut boxed_file = Box::new(file);
-        let file_ptr: *mut c_void = (&mut *boxed_file as *mut File).cast();
-        let mut access = Box::new(FpdfFileAccess {
+        let file_ptr = Box::into_raw(Box::new(file));
+        let access_ptr = Box::into_raw(Box::new(FpdfFileAccess {
             file_len: file_len_ulong,
             get_block: pdf_read_block,
-            param: file_ptr,
-        });
+            param: file_ptr.cast(),
+        }));
+
+        let mut container = Self {
+            doc: ptr::null_mut(),
+            file_ptr,
+            access_ptr,
+            page_count: 0,
+        };
 
         let api = mutex
             .lock()
             .map_err(|_| ArchiveError::CorruptArchive("PDFium 執行緒鎖異常".to_string()))?;
 
-        // SAFETY: `access` and `boxed_file` remain heap-pinned inside `PdfContainer` until after `FPDF_CloseDocument`.
-        let doc = unsafe { (api.load_custom_document)(&mut *access as *mut FpdfFileAccess, ptr::null()) };
+        // SAFETY: `access_ptr` and `file_ptr` are owned by `container` and remain stable until `Drop`.
+        let doc = unsafe { (api.load_custom_document)(container.access_ptr, ptr::null()) };
         if doc.is_null() {
             return Err(ArchiveError::CorruptArchive(format!(
                 "無法載入 PDF 檔案（可能損壞或已加密）: {}",
                 path.display()
             )));
         }
+        container.doc = doc;
 
         // SAFETY: `doc` is non-null and valid.
         let count_raw = unsafe { (api.get_page_count)(doc) };
         if count_raw <= 0 {
-            // SAFETY: Close empty document before returning error.
-            unsafe { (api.close_document)(doc) };
             return Err(ArchiveError::EmptyBook(path.display().to_string()));
         }
 
-        let _ = api.init_library; // Keep field referenced cleanly
-        Ok(Self {
-            doc,
-            _file: boxed_file,
-            _access: access,
-            page_count: count_raw as usize,
-        })
+        container.page_count = count_raw as usize;
+        Ok(container)
     }
 
     fn render_page_rgba(
@@ -303,6 +293,27 @@ impl PdfContainer {
             });
         }
 
+        let (render_w, render_h, mut pixels) =
+            self.rasterize_bgra(index, target_width, target_height)?;
+
+        // Convert BGRA -> RGBA in-place after releasing `PDFIUM_RUNTIME` mutex.
+        for px in pixels.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+
+        Ok(PagePayload::Rgba {
+            width: render_w,
+            height: render_h,
+            pixels,
+        })
+    }
+
+    fn rasterize_bgra(
+        &mut self,
+        index: usize,
+        target_width: u32,
+        target_height: u32,
+    ) -> Result<(u32, u32, Vec<u8>), ArchiveError> {
         let mutex = get_pdfium()?;
         let api = mutex
             .lock()
@@ -320,10 +331,10 @@ impl PdfContainer {
         let src_w = unsafe { (api.get_page_width)(page) }.max(1.0);
         // SAFETY: `page` is valid.
         let src_h = unsafe { (api.get_page_height)(page) }.max(1.0);
-
-        let (render_w, render_h) = compute_pdf_render_dims(src_w, src_h, target_width, target_height);
-        let stride = (render_w as usize) * 4;
-        let mut pixels = vec![0u8; stride * (render_h as usize)];
+        let (render_w, render_h) =
+            compute_pdf_render_dims(src_w, src_h, target_width, target_height);
+        let stride = (render_w as usize).saturating_mul(4);
+        let mut pixels = vec![0u8; stride.saturating_mul(render_h as usize)];
 
         // SAFETY: `pixels` buffer is live and large enough for `stride * render_h` bytes.
         let bitmap = unsafe {
@@ -338,12 +349,21 @@ impl PdfContainer {
         if bitmap.is_null() {
             // SAFETY: Close loaded page before returning error.
             unsafe { (api.close_page)(page) };
-            return Err(ArchiveError::CorruptArchive("無法配置 PDFium 點陣緩衝".to_string()));
+            return Err(ArchiveError::CorruptArchive(
+                "無法配置 PDFium 點陣緩衝".to_string(),
+            ));
         }
 
         // SAFETY: `bitmap` and `page` are valid.
         unsafe {
-            (api.bitmap_fill_rect)(bitmap, 0, 0, render_w as c_int, render_h as c_int, 0xFFFF_FFFF);
+            (api.bitmap_fill_rect)(
+                bitmap,
+                0,
+                0,
+                render_w as c_int,
+                render_h as c_int,
+                0xFFFF_FFFF,
+            );
             (api.render_page_bitmap)(
                 bitmap,
                 page,
@@ -357,23 +377,13 @@ impl PdfContainer {
             (api.bitmap_destroy)(bitmap);
             (api.close_page)(page);
         }
-
-        // Convert BGRA -> RGBA in-place with zero extra allocation.
-        for px in pixels.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
-        }
-
-        Ok(PagePayload::Rgba {
-            width: render_w,
-            height: render_h,
-            pixels,
-        })
+        Ok((render_w, render_h, pixels))
     }
 }
 
 fn compute_pdf_render_dims(src_w: f64, src_h: f64, target_w: u32, target_h: u32) -> (u32, u32) {
     let aspect = src_h / src_w;
-    let (w, h) = match (target_w, target_h) {
+    let (mut w, mut h) = match (target_w, target_h) {
         (0, 0) => (1400.0, 1400.0 * aspect),
         (tw, 0) => (f64::from(tw), f64::from(tw) * aspect),
         (0, th) => (f64::from(th) / aspect, f64::from(th)),
@@ -382,9 +392,18 @@ fn compute_pdf_render_dims(src_w: f64, src_h: f64, target_w: u32, target_h: u32)
             (src_w * scale, src_h * scale)
         }
     };
-    let clamped_w = (w.round() as u32).clamp(1, 6000);
-    let clamped_h = (h.round() as u32).clamp(1, 8000);
-    (clamped_w, clamped_h)
+    let clamped_w = w.clamp(1.0, 6000.0);
+    let clamped_h = h.clamp(1.0, 8000.0);
+    let pixels = clamped_w * clamped_h;
+    if pixels > MAX_PDF_RENDER_PIXELS {
+        let ratio = (MAX_PDF_RENDER_PIXELS / pixels).sqrt();
+        w = clamped_w * ratio;
+        h = clamped_h * ratio;
+    } else {
+        w = clamped_w;
+        h = clamped_h;
+    }
+    ((w.round() as u32).max(1), (h.round() as u32).max(1))
 }
 
 impl BookContainer for PdfContainer {

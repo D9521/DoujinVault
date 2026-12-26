@@ -1,0 +1,164 @@
+// Left column of View B DetailInfoPanel: Cover image, Read CTA, 5-star rating, Folder reveal, and Collections.
+
+import { Tokens, CollectionRowData } from "../tokens.slint";
+import { StarIcon, FolderIcon } from "../icons.slint";
+
+export component DetailCoverSidebar inherits VerticalLayout {
+    in property <image> cover;
+    in property <int> last-read-page: 0;
+    in property <int> rating: 0;
+    in property <[CollectionRowData]> collection-rows;
+
+    callback start-reading(int);
+    callback set-rating(int);
+    callback open-folder();
+    callback toggle-collection(int);
+
+    width: 248px;
+    spacing: 10px;
+    alignment: start;
+
+    Rectangle {
+        width: 248px;
+        height: 330px;
+        border-radius: Tokens.radius-md;
+        background: Tokens.bg-surface;
+        border-width: 1px;
+        border-color: Tokens.border;
+        clip: true;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.cover;
+            image-fit: contain;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.start-reading(root.last-read-page); }
+        }
+    }
+
+    // Primary Read CTA
+    Rectangle {
+        height: 40px;
+        border-radius: Tokens.radius-md;
+        background: read-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+        Text {
+            text: root.last-read-page > 0
+                ? ("繼續閱讀（第 " + (root.last-read-page + 1) + " 頁）")
+                : "開始閱讀";
+            color: #FFFFFF;
+            font-family: Tokens.font-family;
+            font-size: 15px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        read-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.start-reading(root.last-read-page); }
+        }
+    }
+
+    // 5-Star Rating + Reveal Folder (strictly centered)
+    Rectangle {
+        height: 32px;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                height: 30px;
+                alignment: space-between;
+
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 22px;
+                        spacing: 2px;
+                        for star-idx in [1, 2, 3, 4, 5] : Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            StarIcon {
+                                x: 2px;
+                                y: 2px;
+                                filled: star-idx <= root.rating;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.set-rating(star-idx == root.rating ? 0 : star-idx);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 112px;
+                    height: 30px;
+                    border-radius: Tokens.radius-sm;
+                    background: fld-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        alignment: center;
+                        HorizontalLayout {
+                            height: 16px;
+                            spacing: 5px;
+                            VerticalLayout {
+                                alignment: center;
+                                FolderIcon {}
+                            }
+                            Text {
+                                text: "開啟資料夾";
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    fld-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-folder(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Multi-line Wrapped Collection Toggle Pills
+    VerticalLayout {
+        spacing: 6px;
+        for crow in root.collection-rows : HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for col in crow.items : Rectangle {
+                height: 26px;
+                border-radius: Tokens.radius-sm;
+                background: col.contains-book ? Tokens.accent-soft : Tokens.bg-surface;
+                border-width: 1px;
+                border-color: col.contains-book ? Tokens.accent : Tokens.border;
+                HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    Text {
+                        text: col.name;
+                        color: col.contains-book ? Tokens.accent : Tokens.text-secondary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-collection(col.id); }
+                }
+            }
+        }
+    }
+}

@@ -6,7 +6,7 @@
 //! active reading window so turning pages does not re-decompress from entry 0.
 
 use crate::archive::natural_sort::{is_valid_archive_image_entry, natural_cmp};
-use crate::archive::{BookContainer, PagePayload};
+use crate::archive::{BookContainer, MAX_ARCHIVE_PAGE_BYTES, PagePayload};
 use crate::error::ArchiveError;
 use crate::model::BookFormat;
 use std::collections::{HashMap, VecDeque};
@@ -17,7 +17,7 @@ use unrar::Archive;
 #[link(name = "advapi32")]
 unsafe extern "system" {}
 
-const SOLID_BUFFER_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+const SOLID_BUFFER_LIMIT_BYTES: usize = MAX_ARCHIVE_PAGE_BYTES;
 const SOLID_WINDOW_AHEAD: usize = 24;
 const SOLID_WINDOW_BEHIND: usize = 2;
 
@@ -50,7 +50,7 @@ impl SolidPageBuffer {
             self.current_bytes = self.current_bytes.saturating_sub(prev.len());
             self.order.retain(|&idx| idx != page_index);
         }
-        while self.current_bytes + data.len() > self.max_bytes {
+        while self.current_bytes.saturating_add(data.len()) > self.max_bytes {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
@@ -58,7 +58,7 @@ impl SolidPageBuffer {
                 self.current_bytes = self.current_bytes.saturating_sub(evicted.len());
             }
         }
-        self.current_bytes += data.len();
+        self.current_bytes = self.current_bytes.saturating_add(data.len());
         self.entries.insert(page_index, data);
         self.order.push_back(page_index);
     }
@@ -82,44 +82,7 @@ impl CbrRarContainer {
             _ => BookFormat::Cbr,
         };
 
-        let mut open = Archive::new(path).open_for_listing().map_err(|e| {
-            let msg = e.to_string();
-            if msg.to_ascii_lowercase().contains("password")
-                || msg.to_ascii_lowercase().contains("encrypt")
-            {
-                ArchiveError::EncryptedArchive(path.display().to_string())
-            } else {
-                ArchiveError::CorruptArchive(format!("{}: {msg}", path.display()))
-            }
-        })?;
-
-        if open.has_encrypted_headers() {
-            return Err(ArchiveError::EncryptedArchive(path.display().to_string()));
-        }
-
-        let is_solid = open.is_solid();
-        let mut entries: Vec<(String, PathBuf)> = Vec::new();
-
-        while let Some(header) = open
-            .read_header()
-            .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?
-        {
-            let entry = header.entry();
-            if entry.is_file() {
-                let raw_path = entry.filename.clone();
-                let display = raw_path.to_string_lossy().into_owned();
-                if is_valid_archive_image_entry(&display) {
-                    if entry.is_encrypted() {
-                        return Err(ArchiveError::EncryptedArchive(path.display().to_string()));
-                    }
-                    entries.push((display, raw_path));
-                }
-            }
-            open = header
-                .skip()
-                .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?;
-        }
-
+        let (is_solid, mut entries) = collect_rar_image_entries(path)?;
         if entries.is_empty() {
             return Err(ArchiveError::EmptyBook(path.display().to_string()));
         }
@@ -156,6 +119,7 @@ impl CbrRarContainer {
             .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?
         {
             if header.entry().filename == target {
+                check_rar_entry_size(header.entry().unpacked_size, target)?;
                 let (bytes, _next) = header
                     .read()
                     .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?;
@@ -197,6 +161,7 @@ impl CbrRarContainer {
             if let Some(page_idx) = maybe_page_idx
                 && (page_idx == index || (page_idx >= win_start && page_idx < win_end))
             {
+                check_rar_entry_size(header.entry().unpacked_size, &header.entry().filename)?;
                 let (bytes, next) = header
                     .read()
                     .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?;
@@ -251,8 +216,78 @@ impl BookContainer for CbrRarContainer {
         if self.is_solid {
             self.read_solid_window(index).map(PagePayload::Encoded)
         } else {
-            let target = self.page_names[index].clone();
+            let target = self
+                .page_names
+                .get(index)
+                .ok_or(ArchiveError::PageOutOfBounds { index, count })?
+                .clone();
             self.read_non_solid(&target).map(PagePayload::Encoded)
         }
     }
+}
+
+fn check_rar_entry_size(unpacked_size: u64, filename: &Path) -> Result<(), ArchiveError> {
+    if unpacked_size > MAX_ARCHIVE_PAGE_BYTES as u64 {
+        return Err(ArchiveError::CorruptArchive(format!(
+            "RAR 頁面過大（超過 {} MiB）: {}",
+            MAX_ARCHIVE_PAGE_BYTES / (1024 * 1024),
+            filename.display()
+        )));
+    }
+    Ok(())
+}
+
+fn collect_rar_image_entries(
+    archive_path: &Path,
+) -> Result<(bool, Vec<(String, PathBuf)>), ArchiveError> {
+    let mut open = Archive::new(archive_path).open_for_listing().map_err(|e| {
+        let msg = e.to_string();
+        if msg.to_ascii_lowercase().contains("password")
+            || msg.to_ascii_lowercase().contains("encrypt")
+        {
+            ArchiveError::EncryptedArchive(archive_path.display().to_string())
+        } else {
+            ArchiveError::CorruptArchive(format!("{}: {msg}", archive_path.display()))
+        }
+    })?;
+    if open.has_encrypted_headers() {
+        return Err(ArchiveError::EncryptedArchive(
+            archive_path.display().to_string(),
+        ));
+    }
+
+    let is_solid = open.is_solid();
+    let mut entries = Vec::new();
+    while let Some(header) = open
+        .read_header()
+        .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?
+    {
+        if let Some(item) = inspect_rar_image_entry(header.entry(), archive_path)? {
+            entries.push(item);
+        }
+        open = header
+            .skip()
+            .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?;
+    }
+    Ok((is_solid, entries))
+}
+
+fn inspect_rar_image_entry(
+    entry: &unrar::FileHeader,
+    archive_path: &Path,
+) -> Result<Option<(String, PathBuf)>, ArchiveError> {
+    if !entry.is_file() {
+        return Ok(None);
+    }
+    let raw_path = entry.filename.clone();
+    let display = raw_path.to_string_lossy().into_owned();
+    if !is_valid_archive_image_entry(&display) {
+        return Ok(None);
+    }
+    if entry.is_encrypted() {
+        return Err(ArchiveError::EncryptedArchive(
+            archive_path.display().to_string(),
+        ));
+    }
+    Ok(Some((display, raw_path)))
 }

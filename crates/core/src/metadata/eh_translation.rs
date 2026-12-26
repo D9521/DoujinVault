@@ -22,10 +22,19 @@ struct EhTagEntry {
     name: String,
 }
 
+const MAX_TRANSLATION_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Load EhTagTranslation `db.text.json` into a lookup map `(namespace, en_name) -> zh_name`.
 pub fn load_eh_translation_file(
     path: &Path,
 ) -> Result<HashMap<(TagNamespace, String), String>, MetadataError> {
+    let size = std::fs::metadata(path)?.len();
+    if size > MAX_TRANSLATION_FILE_BYTES {
+        return Err(MetadataError::Parse(format!(
+            "翻譯辭典檔案過大（超過 {} MiB）",
+            MAX_TRANSLATION_FILE_BYTES / (1024 * 1024)
+        )));
+    }
     let raw = std::fs::read_to_string(path)?;
     parse_eh_translation_json(&raw)
 }
@@ -88,15 +97,18 @@ mod tests {
         }"#;
         let dict = parse_eh_translation_json(sample).expect("parse should succeed");
         assert_eq!(
-            dict.get(&(TagNamespace::Female, "glasses".to_string())).map(String::as_str),
+            dict.get(&(TagNamespace::Female, "glasses".to_string()))
+                .map(String::as_str),
             Some("眼鏡")
         );
         assert_eq!(
-            dict.get(&(TagNamespace::Female, "stockings".to_string())).map(String::as_str),
+            dict.get(&(TagNamespace::Female, "stockings".to_string()))
+                .map(String::as_str),
             Some("絲襪")
         );
         assert_eq!(
-            dict.get(&(TagNamespace::Language, "chinese".to_string())).map(String::as_str),
+            dict.get(&(TagNamespace::Language, "chinese".to_string()))
+                .map(String::as_str),
             Some("中文")
         );
     }

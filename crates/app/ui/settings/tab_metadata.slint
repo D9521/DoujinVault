@@ -1,0 +1,375 @@
+// Settings Tab 3: 元數據與網路 (password-masked API keys, elided placeholders, centered rows)
+
+import { Tokens, CustomSourceItem } from "../tokens.slint";
+import { OptionPill, SettingRow } from "../components.slint";
+
+export component SettingsTabMetadata inherits VerticalLayout {
+    in property <[CustomSourceItem]> custom-sources;
+    in-out property <string> nhentai-api-key;
+    in-out property <string> offline-db-path;
+    in-out property <string> eh-translation-path;
+    in-out property <int> proxy-mode: 0;
+    in-out property <string> proxy-url;
+    in property <string> detected-system-proxy: "";
+    in property <bool> is-testing-network: false;
+    in property <string> network-test-status: "";
+    in property <bool> network-test-ok: false;
+    in-out property <int> batch-interval-preset: 1;
+    in-out property <bool> auto-fallback-ehentai: true;
+
+    in-out property <bool> show-add-source: false;
+    in-out property <string> new-source-name: "";
+    in-out property <string> new-source-url: "";
+    in-out property <string> new-source-key: "";
+
+    callback browse-offline-db();
+    callback run-offline-match();
+    callback browse-eh-translation();
+    callback apply-eh-translation();
+    callback add-custom-source(string, string, string);
+    callback remove-custom-source(int);
+    callback test-network-connection();
+
+    spacing: 12px;
+
+    Text {
+        text: "元數據與網路";
+        color: Tokens.accent;
+        font-family: Tokens.font-family;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    // nhentai Official API Key (masked via InputType.password)
+    SettingRow {
+        label: "nhentai API Key";
+        label-width: 124px;
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: nhk-in.has-focus ? Tokens.accent : Tokens.border;
+            if root.nhentai-api-key == "" : Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text: "貼上 nhentai 帳號產生的 API Key（建議填入以穩定讀取完整標籤）";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: 12.5px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            nhk-in := TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                input-type: InputType.password;
+                text <=> root.nhentai-api-key;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Offline SQLite dump
+    SettingRow {
+        label: "離線元資料庫";
+        label-width: 124px;
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: Tokens.border;
+            TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text <=> root.offline-db-path;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                vertical-alignment: center;
+            }
+        }
+        OptionPill { label: "瀏覽"; active: false; clicked => { root.browse-offline-db(); } }
+        OptionPill { label: "離線秒配"; active: true; clicked => { root.run-offline-match(); } }
+    }
+
+    // EhTagTranslation db.text.json
+    SettingRow {
+        label: "中文標籤字典";
+        label-width: 124px;
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: Tokens.border;
+            TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text <=> root.eh-translation-path;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                vertical-alignment: center;
+            }
+        }
+        OptionPill { label: "瀏覽"; active: false; clicked => { root.browse-eh-translation(); } }
+        OptionPill { label: "套用翻譯"; active: false; clicked => { root.apply-eh-translation(); } }
+    }
+
+    SettingRow {
+        label: "批量請求間隔";
+        label-width: 124px;
+        OptionPill { label: "保守 (較穩)"; active: root.batch-interval-preset == 0; clicked => { root.batch-interval-preset = 0; } }
+        OptionPill { label: "標準"; active: root.batch-interval-preset == 1; clicked => { root.batch-interval-preset = 1; } }
+        OptionPill { label: "較快"; active: root.batch-interval-preset == 2; clicked => { root.batch-interval-preset = 2; } }
+    }
+
+    SettingRow {
+        label: "EH SHA-1 降級";
+        label-width: 124px;
+        OptionPill { label: "自動啟用（推薦）"; active: root.auto-fallback-ehentai; clicked => { root.auto-fallback-ehentai = true; } }
+        OptionPill { label: "關閉（僅用 nhentai）"; active: !root.auto-fallback-ehentai; clicked => { root.auto-fallback-ehentai = false; } }
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    // Network Proxy Mode + Connectivity Test
+    VerticalLayout {
+        spacing: 8px;
+
+        SettingRow {
+            label: "網路連線模式";
+            label-width: 124px;
+            OptionPill { label: "系統代理"; active: root.proxy-mode == 0; clicked => { root.proxy-mode = 0; } }
+            OptionPill { label: "直接連線"; active: root.proxy-mode == 1; clicked => { root.proxy-mode = 1; } }
+            OptionPill { label: "自訂代理"; active: root.proxy-mode == 2; clicked => { root.proxy-mode = 2; } }
+            Rectangle { horizontal-stretch: 1; }
+            OptionPill {
+                label: root.is-testing-network ? "測試中..." : "測試連線";
+                active: false;
+                clicked => { root.test-network-connection(); }
+            }
+        }
+
+        if root.proxy-mode == 0 : HorizontalLayout {
+            padding-left: 132px;
+            Text {
+                text: root.detected-system-proxy != ""
+                    ? ("目前偵測到系統代理：" + root.detected-system-proxy)
+                    : "目前未偵測到系統代理（或未啟用），將自動直接連線";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.proxy-mode == 1 : HorizontalLayout {
+            padding-left: 132px;
+            Text {
+                text: "已停用系統與環境變數代理，所有線上元數據查詢將直接連線";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.proxy-mode == 2 : SettingRow {
+            label: "自訂代理網址";
+            label-width: 124px;
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Tokens.bg-input;
+                border-radius: Tokens.radius-sm;
+                border-width: 1px;
+                border-color: proxy-in.has-focus ? Tokens.accent : Tokens.border;
+                if root.proxy-url == "" : Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: "支援 http://127.0.0.1:7897、socks5://127.0.0.1:7897 或 socks5h://...";
+                    color: Tokens.text-muted;
+                    font-family: Tokens.font-family;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                proxy-in := TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text <=> root.proxy-url;
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.network-test-status != "" : HorizontalLayout {
+            padding-left: 132px;
+            Text {
+                text: root.network-test-status;
+                color: root.network-test-ok ? #4ADE80 : Tokens.warn-fg;
+                font-family: Tokens.font-family;
+                font-size: 12.5px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // Third-Party Custom Metadata Sources
+    Rectangle {
+        background: Tokens.bg-input;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.border;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                height: 34px;
+                alignment: space-between;
+                spacing: 10px;
+                Text {
+                    text: "自訂第三方數據來源（內建支援 E-Hentai，可額外新增 JSON API / 鏡像站）";
+                    color: Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                OptionPill {
+                    label: root.show-add-source ? "收合" : "+ 新增來源";
+                    active: false;
+                    clicked => { root.show-add-source = !root.show-add-source; }
+                }
+            }
+
+            if root.show-add-source : VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 130px;
+                        background: Tokens.bg-surface;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        if root.new-source-name == "" : Text { x: 8px; width: parent.width - 16px; height: parent.height; text: "來源名稱"; color: Tokens.text-muted; font-family: Tokens.font-family; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                        TextInput { x: 8px; width: parent.width - 16px; height: parent.height; text <=> root.new-source-name; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 13px; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: Tokens.bg-surface;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        if root.new-source-url == "" : Text { x: 8px; width: parent.width - 16px; height: parent.height; text: "搜尋 API 網址模板，含 {query}（或 {sha1}）"; color: Tokens.text-muted; font-family: Tokens.font-family; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                        TextInput { x: 8px; width: parent.width - 16px; height: parent.height; text <=> root.new-source-url; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 13px; vertical-alignment: center; }
+                    }
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: Tokens.bg-surface;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        if root.new-source-key == "" : Text { x: 8px; width: parent.width - 16px; height: parent.height; text: "選填 API Key / Token（留空無驗證）"; color: Tokens.text-muted; font-family: Tokens.font-family; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                        TextInput { x: 8px; width: parent.width - 16px; height: parent.height; input-type: InputType.password; text <=> root.new-source-key; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 13px; vertical-alignment: center; }
+                    }
+                    OptionPill {
+                        label: "加入來源";
+                        active: true;
+                        clicked => {
+                            if (root.new-source-name != "" && root.new-source-url != "") {
+                                root.add-custom-source(root.new-source-name, root.new-source-url, root.new-source-key);
+                                root.new-source-name = "";
+                                root.new-source-url = "";
+                                root.new-source-key = "";
+                                root.show-add-source = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.custom-sources.length == 0 : Text {
+                text: "尚未新增自訂第三方來源（已內建 E-Hentai 封面雜湊與標題搜尋作為備援）。";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: 12.5px;
+            }
+
+            for src in root.custom-sources : Rectangle {
+                height: 36px;
+                border-radius: Tokens.radius-sm;
+                background: Tokens.bg-surface;
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 10px;
+                        Text {
+                            text: src.name;
+                            color: Tokens.accent;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: src.url-template;
+                            color: Tokens.text-secondary;
+                            font-family: Tokens.font-family;
+                            font-size: 12.5px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 50px;
+                            height: 24px;
+                            border-radius: Tokens.radius-sm;
+                            background: dsrc-ta.has-hover ? #4A2028 : transparent;
+                            Text {
+                                text: "刪除";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: 12px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            dsrc-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.remove-custom-source(src.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

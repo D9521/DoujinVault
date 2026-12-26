@@ -1,7 +1,8 @@
 // nhentai-style Taxonomy Directory View (Tags, Artists, Groups, Parodies, Characters, Languages, Categories)
 
 import { Tokens, TagChipData, TaxonomyRowData } from "tokens.slint";
-import { BackIcon, SearchIcon } from "icons.slint";
+import { SearchIcon } from "icons.slint";
+import { BackButton } from "components.slint";
 import { ListView } from "std-widgets.slint";
 
 component CategoryTab inherits Rectangle {
@@ -16,8 +17,8 @@ component CategoryTab inherits Rectangle {
     border-color: active ? Tokens.accent : Tokens.border;
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: 12px;
+        padding-right: 12px;
         Text {
             text: root.label;
             color: active ? #FFFFFF : Tokens.text-primary;
@@ -35,7 +36,6 @@ component CategoryTab inherits Rectangle {
     }
 }
 
-// nhentai two-tone capsule: [ Label | Count ]
 component TaxonomyCard inherits Rectangle {
     in property <TagChipData> tag;
     callback picked(string, string);
@@ -95,8 +95,8 @@ component TaxonomyCard inherits Rectangle {
 }
 
 export component TaxonomyView inherits Rectangle {
-    in property <int> active-category: 0; // 0=Tags,1=Artists,2=Groups,3=Parodies,4=Characters,5=Languages,6=Categories
-    in property <int> sort-mode: 0;       // 0=Popular, 1=Alpha
+    in property <int> active-category: 0;
+    in property <int> sort-mode: 0;
     in-out property <string> filter-text: "";
     in property <int> total-items: 0;
     in property <[TaxonomyRowData]> rows;
@@ -110,124 +110,108 @@ export component TaxonomyView inherits Rectangle {
     background: Tokens.bg-window;
 
     VerticalLayout {
-        // Fixed-height Header
+        // Fixed-height Header (58px, strictly centered)
         Rectangle {
             height: 58px;
             background: Tokens.bg-sidebar;
-            HorizontalLayout {
+            VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
-                spacing: 12px;
-
-                Rectangle {
-                    width: 110px;
+                alignment: center;
+                HorizontalLayout {
                     height: 36px;
-                    y: 11px;
-                    border-radius: Tokens.radius-sm;
-                    background: back-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                    border-width: 1px;
-                    border-color: Tokens.border;
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        spacing: 6px;
-                        BackIcon { y: 10px; }
-                        Text {
-                            text: "返回書庫";
-                            color: Tokens.text-primary;
-                            font-family: Tokens.font-family;
-                            font-size: Tokens.font-sm;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
-                    back-ta := TouchArea {
-                        mouse-cursor: pointer;
+                    spacing: 12px;
+
+                    BackButton {
                         clicked => { root.go-back(); }
                     }
-                }
 
-                Text {
-                    text: "標籤分類總覽";
-                    color: Tokens.text-primary;
-                    font-family: Tokens.font-family;
-                    font-size: 18px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-
-                // Filter box
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 36px;
-                    y: 11px;
-                    background: Tokens.bg-input;
-                    border-radius: Tokens.radius-md;
-                    border-width: 1px;
-                    border-color: flt-in.has-focus ? Tokens.accent : Tokens.border;
-
-                    SearchIcon { x: 10px; y: 10px; }
-
-                    if root.filter-text == "" : Text {
-                        x: 34px;
-                        text: "過濾英文標籤或中文翻譯...";
-                        color: Tokens.text-muted;
-                        font-family: Tokens.font-family;
-                        font-size: Tokens.font-sm;
-                        vertical-alignment: center;
-                    }
-
-                    flt-in := TextInput {
-                        x: 34px;
-                        width: parent.width - 44px;
-                        height: parent.height;
-                        text <=> root.filter-text;
+                    Text {
+                        text: "標籤分類總覽";
                         color: Tokens.text-primary;
                         font-family: Tokens.font-family;
-                        font-size: Tokens.font-md;
-                        font-weight: 500;
+                        font-size: 18px;
+                        font-weight: 700;
                         vertical-alignment: center;
-                        edited => { root.filter-changed(self.text); }
                     }
-                }
 
-                // Sort toggles (Popular vs A-Z)
-                HorizontalLayout {
-                    spacing: 6px;
-                    y: 11px;
-                    height: 36px;
-                    CategoryTab { label: "熱門數量"; active: root.sort-mode == 0; clicked => { root.set-sort-mode(0); } }
-                    CategoryTab { label: "字母 A-Z"; active: root.sort-mode == 1; clicked => { root.set-sort-mode(1); } }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        background: Tokens.bg-input;
+                        border-radius: Tokens.radius-md;
+                        border-width: 1px;
+                        border-color: flt-in.has-focus ? Tokens.accent : Tokens.border;
+
+                        SearchIcon { x: 10px; y: 10px; }
+
+                        if root.filter-text == "" : Text {
+                            x: 34px;
+                            width: Math.max(0px, parent.width - 44px);
+                            height: parent.height;
+                            text: "過濾英文標籤或中文翻譯...";
+                            color: Tokens.text-muted;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        flt-in := TextInput {
+                            x: 34px;
+                            width: Math.max(0px, parent.width - 44px);
+                            height: parent.height;
+                            text <=> root.filter-text;
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-md;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            edited => { root.filter-changed(self.text); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 6px;
+                        CategoryTab { label: "熱門數量"; active: root.sort-mode == 0; clicked => { root.set-sort-mode(0); } }
+                        CategoryTab { label: "字母 A-Z"; active: root.sort-mode == 1; clicked => { root.set-sort-mode(1); } }
+                    }
                 }
             }
         }
 
         Rectangle { height: 1px; background: Tokens.border; }
 
-        // nhentai Category Tab Bar
+        // Category Tab Bar (56px, symmetric 10px top/bottom + 16px left/right, fits cleanly in 960px)
         Rectangle {
-            height: 52px;
+            height: 56px;
             background: Tokens.bg-surface;
-            HorizontalLayout {
+            VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
-                spacing: 8px;
-                alignment: start;
+                alignment: center;
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+                    alignment: start;
 
-                CategoryTab { y: 8px; label: "標籤 Tags"; active: root.active-category == 0; clicked => { root.select-category(0); } }
-                CategoryTab { y: 8px; label: "作者 Artists"; active: root.active-category == 1; clicked => { root.select-category(1); } }
-                CategoryTab { y: 8px; label: "社團 Groups"; active: root.active-category == 2; clicked => { root.select-category(2); } }
-                CategoryTab { y: 8px; label: "原作 Parodies"; active: root.active-category == 3; clicked => { root.select-category(3); } }
-                CategoryTab { y: 8px; label: "角色 Characters"; active: root.active-category == 4; clicked => { root.select-category(4); } }
-                CategoryTab { y: 8px; label: "語言 Languages"; active: root.active-category == 5; clicked => { root.select-category(5); } }
-                CategoryTab { y: 8px; label: "分類 Categories"; active: root.active-category == 6; clicked => { root.select-category(6); } }
+                    CategoryTab { label: "標籤"; active: root.active-category == 0; clicked => { root.select-category(0); } }
+                    CategoryTab { label: "作者"; active: root.active-category == 1; clicked => { root.select-category(1); } }
+                    CategoryTab { label: "社團"; active: root.active-category == 2; clicked => { root.select-category(2); } }
+                    CategoryTab { label: "原作"; active: root.active-category == 3; clicked => { root.select-category(3); } }
+                    CategoryTab { label: "角色"; active: root.active-category == 4; clicked => { root.select-category(4); } }
+                    CategoryTab { label: "語言"; active: root.active-category == 5; clicked => { root.select-category(5); } }
+                    CategoryTab { label: "分類"; active: root.active-category == 6; clicked => { root.select-category(6); } }
 
-                Rectangle { horizontal-stretch: 1; }
-                Text {
-                    text: "共 " + root.total-items + " 個條目";
-                    color: Tokens.text-secondary;
-                    font-family: Tokens.font-family;
-                    font-size: Tokens.font-sm;
-                    vertical-alignment: center;
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: "共 " + root.total-items + " 個條目";
+                        color: Tokens.text-secondary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }

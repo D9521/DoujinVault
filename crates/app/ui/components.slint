@@ -1,0 +1,221 @@
+// Shared UI primitives & layout wrappers enforcing vertical centering and symmetric padding.
+
+import { Tokens } from "tokens.slint";
+import { BackIcon, CloseIcon } from "icons.slint";
+
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Tokens.radius-sm;
+    background: primary
+        ? (ta.has-hover ? Tokens.accent-hover : Tokens.accent)
+        : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+    border-width: primary ? 0px : 1px;
+    border-color: Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: root.label;
+            color: primary ? #FFFFFF : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component OptionPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Tokens.radius-sm;
+    background: active
+        ? (danger ? #C5304A : Tokens.accent)
+        : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-input);
+    border-width: 1px;
+    border-color: active
+        ? (danger ? #E04868 : Tokens.accent)
+        : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            color: active ? #FFFFFF : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ChoiceChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <color> active-bg: Tokens.accent;
+    in property <color> active-fg: #FFFFFF;
+    in property <color> active-border: Tokens.accent;
+    callback clicked();
+
+    height: 30px;
+    border-radius: Tokens.radius-sm;
+    background: active
+        ? active-bg
+        : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-input);
+    border-width: 1px;
+    border-color: active ? active-border : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            color: active ? active-fg : Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            font-weight: active ? 700 : 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component BackButton inherits Rectangle {
+    in property <string> label: "返回書庫";
+    callback clicked();
+
+    width: 110px;
+    height: 36px;
+    border-radius: Tokens.radius-sm;
+    background: ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+    border-width: 1px;
+    border-color: Tokens.border;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        HorizontalLayout {
+            height: 18px;
+            spacing: 6px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                BackIcon {}
+            }
+            Text {
+                text: root.label;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CloseButton inherits Rectangle {
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    border-radius: Tokens.radius-sm;
+    background: ta.has-hover ? Tokens.bg-hover : transparent;
+
+    CloseIcon {
+        x: 9px;
+        y: 9px;
+        icon-color: Tokens.text-primary;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-width: 132px;
+
+    height: 36px;
+    padding-top: 1px;
+    padding-bottom: 1px;
+    spacing: 8px;
+    alignment: start;
+
+    Text {
+        width: root.label-width;
+        text: root.label;
+        color: Tokens.text-secondary;
+        font-family: Tokens.font-family;
+        font-size: Tokens.font-sm;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+
+    @children
+}
+
+export component ToastBanner inherits Rectangle {
+    in property <string> message;
+    callback dismissed();
+
+    height: 44px;
+    border-radius: Tokens.radius-md;
+    background: #23232DF5;
+    border-width: 1px;
+    border-color: Tokens.accent;
+
+    Text {
+        x: 16px;
+        width: parent.width - 32px;
+        height: parent.height;
+        text: root.message;
+        color: Tokens.text-primary;
+        font-family: Tokens.font-family;
+        font-size: Tokens.font-sm;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.dismissed(); }
+    }
+}

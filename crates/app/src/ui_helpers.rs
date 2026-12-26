@@ -1,7 +1,9 @@
 //! Pure UI projection helpers: nhentai two-tone tag palette, multi-line tag wrapping,
 //! taxonomy 4-column row chunking, and formatting utilities.
 
-use crate::{CollectionItem, CollectionRowData, TagChipData, TagGroupData, TagRowData, TaxonomyRowData};
+use crate::{
+    CollectionItem, CollectionRowData, TagChipData, TagGroupData, TagRowData, TaxonomyRowData,
+};
 use doujinvault_core::model::{Tag, TagInput, TagNamespace, ViewMode};
 use doujinvault_core::reader_nav::EdgeFeedback;
 use slint::{Color, ModelRc, VecModel};
@@ -73,6 +75,47 @@ pub fn tag_to_chip(t: &Tag) -> TagChipData {
     }
 }
 
+fn display_units(text: &str) -> usize {
+    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+}
+
+fn wrap_by_display_units<T>(
+    items: Vec<T>,
+    max_row_units: usize,
+    measure: impl Fn(&T) -> usize,
+) -> Vec<Vec<T>> {
+    let mut rows = Vec::new();
+    let mut current = Vec::new();
+    let mut used = 0usize;
+
+    for item in items {
+        let units = measure(&item);
+        if !current.is_empty() && used + units > max_row_units {
+            rows.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        used += units;
+        current.push(item);
+    }
+
+    if !current.is_empty() {
+        rows.push(current);
+    }
+    rows
+}
+
+fn wrap_chips_into_rows(chips: Vec<TagChipData>, max_row_units: usize) -> Vec<TagRowData> {
+    wrap_by_display_units(chips, max_row_units, |chip| {
+        let count_units = if chip.count > 0 { 5 } else { 0 };
+        display_units(chip.label.as_str()) + count_units + 5
+    })
+    .into_iter()
+    .map(|row| TagRowData {
+        tags: ModelRc::new(VecModel::from(row)),
+    })
+    .collect()
+}
+
 /// Group book tags in exact nhentai website order and wrap into multi-line rows
 /// so books with 20-40+ tags never clip horizontally.
 pub fn build_grouped_tags(tags: &[Tag]) -> Vec<TagGroupData> {
@@ -81,7 +124,11 @@ pub fn build_grouped_tags(tags: &[Tag]) -> Vec<TagGroupData> {
         ("角色 Characters", &[TagNamespace::Character]),
         (
             "標籤 Tags",
-            &[TagNamespace::Female, TagNamespace::Male, TagNamespace::Mixed],
+            &[
+                TagNamespace::Female,
+                TagNamespace::Male,
+                TagNamespace::Mixed,
+            ],
         ),
         ("作者 Artists", &[TagNamespace::Artist]),
         ("社團 Groups", &[TagNamespace::Group]),
@@ -100,46 +147,12 @@ pub fn build_grouped_tags(tags: &[Tag]) -> Vec<TagGroupData> {
         if chips.is_empty() {
             continue;
         }
-        let wrapped_rows = wrap_chips_into_rows(chips, 54);
         groups.push(TagGroupData {
             group_label: label.into(),
-            rows: ModelRc::new(VecModel::from(wrapped_rows)),
+            rows: ModelRc::new(VecModel::from(wrap_chips_into_rows(chips, 54))),
         });
     }
     groups
-}
-
-/// Greedily wrap chips into visual rows based on CJK/ASCII display width.
-fn wrap_chips_into_rows(chips: Vec<TagChipData>, max_row_units: usize) -> Vec<TagRowData> {
-    let mut rows = Vec::new();
-    let mut current: Vec<TagChipData> = Vec::new();
-    let mut used = 0usize;
-
-    for chip in chips {
-        let text_units: usize = chip
-            .label
-            .chars()
-            .map(|c| if c.is_ascii() { 1 } else { 2 })
-            .sum();
-        let count_units = if chip.count > 0 { 5 } else { 0 };
-        let chip_units = text_units + count_units + 5;
-
-        if !current.is_empty() && used + chip_units > max_row_units {
-            rows.push(TagRowData {
-                tags: ModelRc::new(VecModel::from(std::mem::take(&mut current))),
-            });
-            used = 0;
-        }
-        used += chip_units;
-        current.push(chip);
-    }
-
-    if !current.is_empty() {
-        rows.push(TagRowData {
-            tags: ModelRc::new(VecModel::from(current)),
-        });
-    }
-    rows
 }
 
 /// Group draft `TagInput` items by explicit namespace for the visual Metadata & Tag Editor
@@ -185,10 +198,9 @@ pub fn build_editor_tag_groups(tags: &[TagInput]) -> Vec<TagGroupData> {
         if chips.is_empty() {
             continue;
         }
-        let wrapped_rows = wrap_chips_into_rows(chips, 68);
         groups.push(TagGroupData {
             group_label: format!("{}:", ns.display_zh()).into(),
-            rows: ModelRc::new(VecModel::from(wrapped_rows)),
+            rows: ModelRc::new(VecModel::from(wrap_chips_into_rows(chips, 68))),
         });
     }
     groups
@@ -232,34 +244,15 @@ pub fn build_editor_suggestion_rows(
 
 /// Greedily wrap collection toggle pills into rows fitting the 248px detail left column.
 pub fn build_collection_rows(items: Vec<CollectionItem>) -> Vec<CollectionRowData> {
-    let mut rows = Vec::new();
-    let mut current: Vec<CollectionItem> = Vec::new();
-    let mut used = 0usize;
     const MAX_UNITS: usize = 24;
-
-    for item in items {
-        let text_units: usize = item
-            .name
-            .chars()
-            .map(|c| if c.is_ascii() { 1 } else { 2 })
-            .sum();
-        let pill_units = text_units + 4;
-        if !current.is_empty() && used + pill_units > MAX_UNITS {
-            rows.push(CollectionRowData {
-                items: ModelRc::new(VecModel::from(std::mem::take(&mut current))),
-            });
-            used = 0;
-        }
-        used += pill_units;
-        current.push(item);
-    }
-
-    if !current.is_empty() {
-        rows.push(CollectionRowData {
-            items: ModelRc::new(VecModel::from(current)),
-        });
-    }
-    rows
+    wrap_by_display_units(items, MAX_UNITS, |item| {
+        display_units(item.name.as_str()) + 4
+    })
+    .into_iter()
+    .map(|row| CollectionRowData {
+        items: ModelRc::new(VecModel::from(row)),
+    })
+    .collect()
 }
 
 /// Chunk taxonomy directory tags into 4-column rows for virtualized `ListView`.

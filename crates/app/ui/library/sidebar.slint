@@ -1,0 +1,403 @@
+// Left sidebar for View A: scopes, collections CRUD, and namespace quick-filters.
+
+import { Tokens, CollectionItem, TagChipData } from "../tokens.slint";
+import { FolderIcon, CloseIcon } from "../icons.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component SidebarRow inherits Rectangle {
+    in property <string> label;
+    in property <int> count: -1;
+    in property <bool> active: false;
+    in property <color> badge-color: Tokens.text-muted;
+    callback clicked();
+
+    height: 36px;
+    border-radius: Tokens.radius-sm;
+    background: active ? Tokens.accent-soft : (ta.has-hover ? Tokens.bg-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        Text {
+            text: root.label;
+            color: active ? Tokens.accent : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-md;
+            font-weight: active ? 700 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.count >= 0 : Text {
+            text: root.count;
+            color: active ? Tokens.accent : root.badge-color;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LibrarySidebar inherits Rectangle {
+    in property <int> active-scope: 0;
+    in property <int> active-collection-id: -1;
+    in property <int> total-books: 0;
+    in property <int> recent-books: 0;
+    in property <int> unmatched-books: 0;
+    in property <int> not-found-books: 0;
+    in property <[CollectionItem]> collections;
+    in property <[TagChipData]> popular-languages;
+    in property <[TagChipData]> popular-parodies;
+    in property <[TagChipData]> popular-artists;
+
+    in-out property <string> new-collection-name: "";
+    in-out property <bool> show-new-collection-box: false;
+    in-out property <int> renaming-collection-id: -1;
+    in-out property <string> rename-collection-text: "";
+    in-out property <int> deleting-collection-id: -1;
+
+    callback set-scope(int, int);
+    callback create-collection(string);
+    callback rename-collection(int, string);
+    callback delete-collection(int);
+    callback quick-tag-clicked(string, string);
+
+    width: 224px;
+    background: Tokens.bg-sidebar;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+
+            SidebarRow {
+                label: "全部本子";
+                count: root.total-books;
+                active: root.active-scope == 0;
+                clicked => { root.set-scope(0, -1); }
+            }
+            SidebarRow {
+                label: "最近閱讀";
+                count: root.recent-books;
+                active: root.active-scope == 1;
+                clicked => { root.set-scope(1, -1); }
+            }
+            SidebarRow {
+                label: "未匹配元數據";
+                count: root.unmatched-books;
+                active: root.active-scope == 2;
+                clicked => { root.set-scope(2, -1); }
+            }
+            if root.not-found-books > 0 : SidebarRow {
+                label: "nhentai 查無結果";
+                count: root.not-found-books;
+                active: root.active-scope == 4;
+                badge-color: Tokens.warn-fg;
+                clicked => { root.set-scope(4, -1); }
+            }
+
+            Rectangle { height: 8px; }
+            Rectangle { height: 1px; background: Tokens.border; }
+            Rectangle { height: 6px; }
+
+            // Collections Header (explicitly vertically centered)
+            Rectangle {
+                height: 28px;
+                VerticalLayout {
+                    padding-left: 6px;
+                    padding-right: 4px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 24px;
+                        Text {
+                            text: "收藏夾";
+                            color: Tokens.text-secondary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 52px;
+                            height: 24px;
+                            border-radius: 4px;
+                            background: addcol-ta.has-hover ? Tokens.bg-hover : transparent;
+                            Text {
+                                text: "+ 新增";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            addcol-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.show-new-collection-box = !root.show-new-collection-box; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.show-new-collection-box : Rectangle {
+                height: 34px;
+                background: Tokens.bg-input;
+                border-radius: Tokens.radius-sm;
+                border-width: 1px;
+                border-color: Tokens.accent;
+                TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    text <=> root.new-collection-name;
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    vertical-alignment: center;
+                    accepted => {
+                        if (root.new-collection-name != "") {
+                            root.create-collection(root.new-collection-name);
+                            root.new-collection-name = "";
+                            root.show-new-collection-box = false;
+                        }
+                    }
+                }
+            }
+
+            for col in root.collections : VerticalLayout {
+                spacing: 2px;
+                Rectangle {
+                    height: 34px;
+                    border-radius: Tokens.radius-sm;
+                    background: (root.active-scope == 3 && root.active-collection-id == col.id)
+                        ? Tokens.accent-soft
+                        : (col-ta.has-hover || ren-ta.has-hover || del-ta.has-hover ? Tokens.bg-hover : transparent);
+
+                    col-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.deleting-collection-id = -1;
+                            root.set-scope(3, col.id);
+                        }
+                    }
+
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 6px;
+                        alignment: center;
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                FolderIcon {}
+                            }
+                            Text {
+                                text: col.name;
+                                color: (root.active-scope == 3 && root.active-collection-id == col.id)
+                                    ? Tokens.accent : Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-sm;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: col.count;
+                                color: Tokens.text-muted;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                height: 22px;
+                                spacing: 2px;
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 3px;
+                                    background: ren-ta.has-hover ? Tokens.bg-surface : transparent;
+                                    opacity: (col-ta.has-hover || ren-ta.has-hover || del-ta.has-hover) ? 1.0 : 0.0;
+                                    Text {
+                                        text: "改";
+                                        color: Tokens.text-secondary;
+                                        font-family: Tokens.font-family;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    ren-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.deleting-collection-id = -1;
+                                            root.renaming-collection-id = col.id;
+                                            root.rename-collection-text = col.name;
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 3px;
+                                    background: del-ta.has-hover ? #4A2028 : transparent;
+                                    opacity: (col-ta.has-hover || ren-ta.has-hover || del-ta.has-hover) ? 1.0 : 0.0;
+                                    CloseIcon { x: 4px; y: 4px; icon-color: Tokens.accent; }
+                                    del-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.renaming-collection-id = -1;
+                                            root.deleting-collection-id = (root.deleting-collection-id == col.id) ? -1 : col.id;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.deleting-collection-id == col.id : Rectangle {
+                    height: 32px;
+                    background: #2E1B22;
+                    border-radius: Tokens.radius-sm;
+                    border-width: 1px;
+                    border-color: Tokens.accent;
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 6px;
+                        alignment: center;
+                        HorizontalLayout {
+                            height: 22px;
+                            spacing: 6px;
+                            Text {
+                                text: "確定刪除？";
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 40px;
+                                height: 22px;
+                                border-radius: 3px;
+                                background: cf-del-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+                                Text { text: "刪除"; color: #FFFFFF; font-family: Tokens.font-family; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                cf-del-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.deleting-collection-id = -1;
+                                        root.delete-collection(col.id);
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: 38px;
+                                height: 22px;
+                                border-radius: 3px;
+                                background: cn-del-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                                Text { text: "取消"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                                cn-del-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.deleting-collection-id = -1; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.renaming-collection-id == col.id : Rectangle {
+                    height: 32px;
+                    background: Tokens.bg-input;
+                    border-radius: Tokens.radius-sm;
+                    border-width: 1px;
+                    border-color: Tokens.accent;
+                    TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text <=> root.rename-collection-text;
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        vertical-alignment: center;
+                        accepted => {
+                            root.rename-collection(col.id, root.rename-collection-text);
+                            root.renaming-collection-id = -1;
+                        }
+                    }
+                }
+            }
+
+            if root.popular-languages.length > 0 : VerticalLayout {
+                spacing: 4px;
+                Rectangle { height: 8px; }
+                Rectangle { height: 1px; background: Tokens.border; }
+                Rectangle { height: 6px; }
+                Text {
+                    text: "語言 (Languages)";
+                    color: Tokens.tag-language-fg;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 700;
+                }
+                for tag in root.popular-languages : SidebarRow {
+                    label: tag.label;
+                    count: tag.count;
+                    clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                }
+            }
+
+            if root.popular-parodies.length > 0 : VerticalLayout {
+                spacing: 4px;
+                Rectangle { height: 8px; }
+                Rectangle { height: 1px; background: Tokens.border; }
+                Rectangle { height: 6px; }
+                Text {
+                    text: "熱門原作 (Parodies)";
+                    color: Tokens.tag-parody-fg;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 700;
+                }
+                for tag in root.popular-parodies : SidebarRow {
+                    label: tag.label;
+                    count: tag.count;
+                    clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                }
+            }
+
+            if root.popular-artists.length > 0 : VerticalLayout {
+                spacing: 4px;
+                Rectangle { height: 8px; }
+                Rectangle { height: 1px; background: Tokens.border; }
+                Rectangle { height: 6px; }
+                Text {
+                    text: "熱門作者 (Artists)";
+                    color: Tokens.tag-artist-fg;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 700;
+                }
+                for tag in root.popular-artists : SidebarRow {
+                    label: tag.label;
+                    count: tag.count;
+                    clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                }
+            }
+        }
+    }
+}

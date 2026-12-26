@@ -1,0 +1,511 @@
+// Two-column book metadata, cover, tags, copy utilities, and quick online completion bar for View B.
+
+import { Tokens, TagGroupData, CollectionRowData } from "../tokens.slint";
+import { ActionButton } from "../components.slint";
+import { DetailCoverSidebar } from "cover_sidebar.slint";
+
+component RawInfoRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: Tokens.text-secondary;
+    in property <bool> multiline: false;
+    callback copy-clicked();
+
+    spacing: 8px;
+
+    Text {
+        width: 52px;
+        text: root.label;
+        color: Tokens.text-muted;
+        font-family: Tokens.font-family;
+        font-size: Tokens.font-xs;
+        font-weight: 700;
+        vertical-alignment: root.multiline ? top : center;
+    }
+
+    TextInput {
+        horizontal-stretch: 1;
+        text: root.value;
+        read-only: true;
+        single-line: !root.multiline;
+        wrap: root.multiline ? word-wrap : no-wrap;
+        color: root.value-color;
+        selection-background-color: Tokens.accent;
+        selection-foreground-color: #FFFFFF;
+        font-family: Tokens.font-family;
+        font-size: Tokens.font-xs;
+        vertical-alignment: root.multiline ? top : center;
+    }
+
+    VerticalLayout {
+        alignment: root.multiline ? start : center;
+        Rectangle {
+            width: 42px;
+            height: 22px;
+            border-radius: 3px;
+            background: cp-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+            border-width: 1px;
+            border-color: Tokens.border;
+            Text {
+                text: "複製";
+                color: Tokens.text-secondary;
+                font-family: Tokens.font-family;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            cp-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.copy-clicked(); }
+            }
+        }
+    }
+}
+
+component MiniPillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent-border: false;
+    in property <color> text-color: Tokens.text-secondary;
+    callback clicked();
+
+    height: 24px;
+    border-radius: 4px;
+    background: ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+    border-width: 1px;
+    border-color: accent-border ? Tokens.accent : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.label;
+            color: root.accent-border ? Tokens.accent : root.text-color;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component DetailInfoPanel inherits HorizontalLayout {
+    in property <string> title: "";
+    in property <string> title-jp: "";
+    in property <string> gallery-id-badge: "";
+    in property <string> source-url: "";
+    in property <string> raw-filename: "";
+    in property <string> file-path: "";
+    in property <string> cover-sha1: "";
+    in property <string> artists-copy-text: "";
+    in property <string> format-badge: "";
+    in property <string> file-size-text: "";
+    in property <string> imported-date-text: "";
+    in property <int> page-count: 0;
+    in property <int> last-read-page: 0;
+    in property <int> rating: 0;
+    in property <bool> nh-not-found: false;
+    in property <bool> has-content-tags: false;
+    in property <int> custom-source-count: 0;
+    in property <image> cover;
+    in property <[TagGroupData]> tag-groups;
+    in property <[CollectionRowData]> collection-rows;
+    in-out property <bool> show-raw-info: false;
+    in-out property <string> quick-url-input: "";
+    in property <bool> is-fetching-meta: false;
+
+    callback copy-text(string, string);
+    callback copy-all-info();
+    callback copy-tag-group(string);
+    callback open-source-url();
+    callback start-reading(int);
+    callback set-rating(int);
+    callback toggle-collection(int);
+    callback open-folder();
+    callback tag-clicked(string, string, int);
+    callback import-by-url(string);
+    callback auto-search-match();
+    callback search-ehentai();
+    callback search-third-party();
+    callback open-settings();
+    callback open-manual-editor();
+
+    padding: 18px;
+    spacing: 22px;
+    alignment: stretch;
+
+    // Left Column: Crisp Cover + CTA + Rating + Folder + Wrapped Collections
+    DetailCoverSidebar {
+        cover: root.cover;
+        last-read-page: root.last-read-page;
+        rating: root.rating;
+        collection-rows: root.collection-rows;
+
+        start-reading(p) => { root.start-reading(p); }
+        set-rating(r) => { root.set-rating(r); }
+        open-folder => { root.open-folder(); }
+        toggle-collection(cid) => { root.toggle-collection(cid); }
+    }
+
+    // Right Column: Titles, #ID, Quick Copy, Wrapped Tag Pills, Completion Bar
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 9px;
+        alignment: start;
+
+        TextInput {
+            text: root.title;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            color: #F7F7FC;
+            selection-background-color: Tokens.accent;
+            selection-foreground-color: #FFFFFF;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xl;
+            font-weight: 700;
+        }
+
+        if root.title-jp != "" : TextInput {
+            text: root.title-jp;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            color: Tokens.text-secondary;
+            selection-background-color: Tokens.accent;
+            selection-foreground-color: #FFFFFF;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-lg;
+            font-weight: 500;
+        }
+
+        // #GalleryID + Quick Copy Actions
+        HorizontalLayout {
+            height: 26px;
+            padding-top: 1px;
+            padding-bottom: 1px;
+            spacing: 6px;
+            alignment: start;
+
+            if root.gallery-id-badge != "" : Rectangle {
+                height: 24px;
+                border-radius: 4px;
+                background: gid-ta.has-hover ? Tokens.accent-soft : transparent;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    Text {
+                        text: root.gallery-id-badge;
+                        color: Tokens.accent;
+                        font-family: Tokens.font-family;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                gid-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up) {
+                            if (ev.button == PointerEventButton.right || ev.button == PointerEventButton.middle || ev.modifiers.control) {
+                                root.copy-text(root.gallery-id-badge, "畫廊代碼");
+                            } else if (ev.button == PointerEventButton.left) {
+                                root.open-source-url();
+                            }
+                        }
+                    }
+                }
+            }
+
+            MiniPillButton {
+                label: root.show-raw-info ? "隱藏檔案資訊" : "檔案與雜湊";
+                accent-border: root.show-raw-info;
+                clicked => { root.show-raw-info = !root.show-raw-info; }
+            }
+            MiniPillButton {
+                label: "複製原檔名";
+                clicked => { root.copy-text(root.raw-filename, "原始檔名"); }
+            }
+            if root.artists-copy-text != "" : MiniPillButton {
+                label: "複製作者";
+                clicked => { root.copy-text(root.artists-copy-text, "作者／社團"); }
+            }
+            if root.source-url != "" : MiniPillButton {
+                label: "複製網址";
+                clicked => { root.copy-text(root.source-url, "來源網址"); }
+            }
+            MiniPillButton {
+                label: "複製全部";
+                text-color: Tokens.text-primary;
+                clicked => { root.copy-all-info(); }
+            }
+        }
+
+        // Expandable Raw File / Hash / URL Panel
+        if root.show-raw-info : Rectangle {
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: Tokens.border;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+                RawInfoRow { label: "檔名:"; value: root.raw-filename; value-color: Tokens.text-primary; multiline: true; copy-clicked => { root.copy-text(root.raw-filename, "原始檔名"); } }
+                if root.file-path != "" : RawInfoRow { label: "路徑:"; value: root.file-path; multiline: true; copy-clicked => { root.copy-text(root.file-path, "檔案路徑"); } }
+                if root.cover-sha1 != "" : RawInfoRow { label: "SHA-1:"; value: root.cover-sha1; copy-clicked => { root.copy-text(root.cover-sha1, "封面 SHA-1"); } }
+                if root.source-url != "" : RawInfoRow { label: "網址:"; value: root.source-url; value-color: Tokens.accent; copy-clicked => { root.copy-text(root.source-url, "來源網址"); } }
+            }
+        }
+
+        Text {
+            text: "標籤分類（左鍵篩選 ｜ Shift+左鍵疊加 ｜ 右鍵排除 ｜ Ctrl+左鍵／中鍵複製 ｜ 點左側分類名複製整組）";
+            color: Tokens.text-muted;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            wrap: word-wrap;
+        }
+
+        for grp in root.tag-groups : HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Rectangle {
+                width: 122px;
+                height: 28px;
+                border-radius: 4px;
+                background: grp-ta.has-hover ? Tokens.bg-hover : transparent;
+                Text {
+                    x: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height;
+                    text: grp.group-label + ":";
+                    color: grp-ta.has-hover ? Tokens.accent : Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                grp-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.copy-tag-group(grp.group-label); }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                for trow in grp.rows : HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for tag in trow.tags : Rectangle {
+                        height: 28px;
+                        border-radius: 4px;
+                        background: tag-ta.has-hover ? Tokens.bg-hover : tag.bg-color;
+                        border-width: 1px;
+                        border-color: tag-ta.has-hover ? Tokens.accent : transparent;
+                        clip: true;
+
+                        HorizontalLayout {
+                            padding: 0px;
+                            spacing: 0px;
+                            Rectangle {
+                                HorizontalLayout {
+                                    padding-left: 9px;
+                                    padding-right: 8px;
+                                    Text {
+                                        text: tag.label;
+                                        color: tag.fg-color;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-sm;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            if tag.count > 0 : Rectangle {
+                                background: Tokens.pill-count-bg;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: tag.count;
+                                        color: Tokens.text-muted;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        tag-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            pointer-event(ev) => {
+                                if (ev.kind == PointerEventKind.up) {
+                                    if (ev.button == PointerEventButton.middle || (ev.button == PointerEventButton.left && ev.modifiers.control)) {
+                                        root.copy-text(tag.name, "標籤");
+                                    } else if (ev.button == PointerEventButton.right) {
+                                        root.tag-clicked(tag.namespace, tag.name, 2);
+                                    } else if (ev.button == PointerEventButton.left) {
+                                        root.tag-clicked(tag.namespace, tag.name, ev.modifiers.shift ? 1 : 0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Basic Info Row (explicitly centered, zero manual y:)
+        Rectangle {
+            height: 28px;
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 16px;
+                    alignment: start;
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 6px;
+                        Text { text: "頁數:"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 700; vertical-alignment: center; }
+                        Rectangle {
+                            height: 24px;
+                            border-radius: 4px;
+                            background: Tokens.tag-other-bg;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text { text: root.page-count; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: Tokens.font-sm; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                    Text { text: "大小: " + root.file-size-text; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; vertical-alignment: center; }
+                    Text { text: "格式: " + root.format-badge; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; vertical-alignment: center; }
+                    Text { text: "匯入: " + root.imported-date-text; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-sm; vertical-alignment: center; }
+                }
+            }
+        }
+
+        // Missing Metadata / nhentai Not-Found Guidance Banner
+        if root.nh-not-found || !root.has-content-tags : Rectangle {
+            background: Tokens.warn-bg;
+            border-radius: Tokens.radius-md;
+            border-width: 1px;
+            border-color: Tokens.warn-border;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: root.nh-not-found
+                        ? "提示：nhentai 查無此同人本的元數據。您可改用 E-Hentai（含封面雜湊精準反查）或自訂第三方數據來源補全標籤："
+                        : "此本目前缺少完整內容標籤。可使用 nhentai API 智能匹配，或切換 E-Hentai／第三方來源補全：";
+                    color: Tokens.warn-fg;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    alignment: start;
+                    ActionButton {
+                        label: root.is-fetching-meta ? "查詢中..." : "從 E-Hentai 搜尋（含封面雜湊）";
+                        primary: false;
+                        clicked => { root.search-ehentai(); }
+                    }
+                    ActionButton {
+                        label: root.custom-source-count > 0
+                            ? ("從第三方來源搜尋 (" + root.custom-source-count + ")")
+                            : "新增第三方數據來源";
+                        primary: false;
+                        clicked => {
+                            if (root.custom-source-count > 0) {
+                                root.search-third-party();
+                            } else {
+                                root.open-settings();
+                            }
+                        }
+                    }
+                    if root.custom-source-count > 0 : ActionButton {
+                        label: "管理來源";
+                        primary: false;
+                        clicked => { root.open-settings(); }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Tokens.border; }
+
+        // Quick Online Metadata Completion Bar
+        HorizontalLayout {
+            height: 36px;
+            padding-top: 1px;
+            padding-bottom: 1px;
+            spacing: 8px;
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Tokens.bg-input;
+                border-radius: Tokens.radius-sm;
+                border-width: 1px;
+                border-color: url-in.has-focus ? Tokens.accent : Tokens.border;
+
+                if root.quick-url-input == "" : Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: "貼上 nhentai / E-Hentai 網址或 6 位代碼 → 點「導入」或按 Enter";
+                    color: Tokens.text-muted;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                url-in := TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text <=> root.quick-url-input;
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-md;
+                    vertical-alignment: center;
+                    accepted => {
+                        if (self.text != "") {
+                            root.import-by-url(self.text);
+                        }
+                    }
+                }
+            }
+
+            ActionButton {
+                label: "導入";
+                primary: false;
+                clicked => {
+                    if (root.quick-url-input != "") {
+                        root.import-by-url(root.quick-url-input);
+                    }
+                }
+            }
+
+            ActionButton {
+                label: root.is-fetching-meta ? "查詢中..." : "nhentai 智能匹配";
+                primary: true;
+                clicked => { root.auto-search-match(); }
+            }
+
+            ActionButton {
+                label: "編輯標籤";
+                primary: false;
+                clicked => { root.open-manual-editor(); }
+            }
+        }
+    }
+}

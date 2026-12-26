@@ -1,11 +1,13 @@
 //! Streaming `.cbz` / `.zip` container (zero temporary disk extraction).
 
 use crate::archive::natural_sort::{is_valid_archive_image_entry, natural_cmp};
-use crate::archive::{BookContainer, PagePayload};
+use crate::archive::{
+    BookContainer, MAX_ARCHIVE_PAGE_BYTES, PagePayload, map_zip_open_error, read_zip_entry_capped,
+};
 use crate::error::ArchiveError;
 use crate::model::BookFormat;
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::BufReader;
 use std::path::Path;
 use zip::ZipArchive;
 
@@ -68,20 +70,12 @@ impl CbzZipContainer {
             .get(index)
             .ok_or(ArchiveError::PageOutOfBounds { index, count })?;
 
-        let mut entry = self.archive.by_index(entry_idx).map_err(|e| match e {
-            zip::result::ZipError::UnsupportedArchive(msg)
-                if msg.to_ascii_lowercase().contains("password")
-                    || msg.to_ascii_lowercase().contains("encrypt") =>
-            {
-                ArchiveError::EncryptedArchive(msg.to_string())
-            }
-            other => ArchiveError::CorruptArchive(other.to_string()),
-        })?;
-
-        let cap = usize::try_from(entry.size()).unwrap_or(0).min(64 * 1024 * 1024);
-        let mut buf = Vec::with_capacity(cap);
-        entry.read_to_end(&mut buf)?;
-        Ok(buf)
+        let entry = self
+            .archive
+            .by_index(entry_idx)
+            .map_err(map_zip_open_error)?;
+        let size_hint = entry.size();
+        read_zip_entry_capped(entry, MAX_ARCHIVE_PAGE_BYTES, size_hint, "ZIP 頁面")
     }
 }
 

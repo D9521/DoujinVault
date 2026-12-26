@@ -5,7 +5,9 @@ pub enum ArchiveError {
     #[error("不支援的書籍格式: {0}")]
     UnsupportedFormat(String),
 
-    #[error("找不到 pdfium.dll（已搜尋：{searched:?}），請將 Windows x64 版 pdfium.dll 放置於程式同目錄")]
+    #[error(
+        "找不到 pdfium.dll（已搜尋：{searched:?}），請將 Windows x64 版 pdfium.dll 放置於程式同目錄"
+    )]
     PdfiumNotAvailable { searched: Vec<String> },
 
     #[error("檔案已加密，無法直接讀取: {0}")]

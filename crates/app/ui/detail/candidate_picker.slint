@@ -1,0 +1,146 @@
+// Online metadata candidate picker modal (clamped to narrow windows, scrollable, non-overlapping title/copy row).
+
+import { Tokens, CandidateItem } from "../tokens.slint";
+import { CloseButton } from "../components.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export component CandidatePickerOverlay inherits Rectangle {
+    in property <[CandidateItem]> candidates;
+
+    callback close-candidates();
+    callback apply-candidate(int);
+    callback copy-text(string, string);
+
+    background: #000000B0;
+
+    TouchArea {
+        clicked => { root.close-candidates(); }
+    }
+
+    Rectangle {
+        width: Math.min(680px, parent.width - 48px);
+        height: Math.min(440px, parent.height - 48px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-lg;
+        border-width: 1px;
+        border-color: Tokens.border;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            // Fixed-height Header (52px, strictly centered)
+            Rectangle {
+                height: 52px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 32px;
+                        alignment: space-between;
+                        spacing: 12px;
+                        Text {
+                            text: "選擇線上元數據候選（依匹配度排序，最多 3 筆）";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-lg;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        CloseButton {
+                            clicked => { root.close-candidates(); }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    for cand in root.candidates : Rectangle {
+                        min-height: 98px;
+                        background: cand-ta.has-hover ? Tokens.bg-hover : Tokens.bg-input;
+                        border-radius: Tokens.radius-md;
+                        border-width: 1px;
+                        border-color: cand-ta.has-hover ? Tokens.accent : Tokens.border;
+
+                        cand-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.apply-candidate(cand.index); }
+                        }
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                height: 24px;
+                                spacing: 10px;
+                                Text {
+                                    text: "[" + cand.source-name + " ｜ 匹配度 " + cand.confidence + "%] " + cand.title;
+                                    color: Tokens.text-primary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-md;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Rectangle {
+                                    width: 66px;
+                                    height: 24px;
+                                    border-radius: 4px;
+                                    background: cpcand-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    Text {
+                                        text: "複製網址";
+                                        color: Tokens.text-secondary;
+                                        font-family: Tokens.font-family;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    cpcand-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.copy-text(cand.source-url, "候選網址"); }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: cand.page-count + " 頁 ｜ " + cand.source-url;
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: cand.tag-preview;
+                                color: Tokens.text-secondary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

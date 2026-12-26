@@ -9,7 +9,11 @@ pub mod pdf;
 use crate::error::ArchiveError;
 use crate::model::BookFormat;
 use sha1::{Digest, Sha1};
+use std::io::Read;
 use std::path::Path;
+
+pub(crate) const MAX_ARCHIVE_PAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PREALLOC_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub enum PagePayload {
@@ -68,4 +72,42 @@ pub fn sha1_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+/// Map `zip` open/decryption errors consistently across CBZ and EPUB containers.
+pub(crate) fn map_zip_open_error(err: zip::result::ZipError) -> ArchiveError {
+    match err {
+        zip::result::ZipError::UnsupportedArchive(msg)
+            if msg.to_ascii_lowercase().contains("password")
+                || msg.to_ascii_lowercase().contains("encrypt") =>
+        {
+            ArchiveError::EncryptedArchive(msg.to_string())
+        }
+        other => ArchiveError::CorruptArchive(other.to_string()),
+    }
+}
+
+/// Read a ZIP entry into memory with a hard upper bound to block decompression bombs.
+pub(crate) fn read_zip_entry_capped<R: Read>(
+    entry: R,
+    max_bytes: usize,
+    size_hint: u64,
+    label: &str,
+) -> Result<Vec<u8>, ArchiveError> {
+    let initial_cap = usize::try_from(size_hint)
+        .unwrap_or(0)
+        .min(max_bytes)
+        .min(MAX_PREALLOC_BYTES);
+    let mut buf = Vec::with_capacity(initial_cap);
+    let limit = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    entry.take(limit).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(ArchiveError::CorruptArchive(format!(
+            "{label} 解壓後超過上限 ({} MiB)",
+            max_bytes / (1024 * 1024)
+        )));
+    }
+    Ok(buf)
 }

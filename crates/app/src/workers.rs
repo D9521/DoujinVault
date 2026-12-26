@@ -4,7 +4,7 @@
 //! - `spawn_detail_thumb_worker`: lazily decodes visible page thumbnails for View B
 //! - `spawn_reader_worker`: owns active `BookContainer` + `PageCache` + generation cancellation
 
-use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use crossbeam_channel::{Sender, bounded};
 use doujinvault_core::archive::{BookContainer, PagePayload, open_book};
 use doujinvault_core::cache::{
     DETAIL_COVER_MAX_WIDTH, DETAIL_COVER_MIN_WIDTH, DETAIL_PAGE_THUMB_MAX_WIDTH,
@@ -16,10 +16,56 @@ use doujinvault_core::cache::{
 use doujinvault_core::model::{BookFormat, ViewMode};
 use doujinvault_core::reader_nav::should_show_double_spread;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const MAX_RAW_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_THUMB_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const DETAIL_THUMB_QUEUE_CAPACITY: usize = 128;
+const READER_QUEUE_CAPACITY: usize = 64;
+
+/// Resolve a thumbnail relative path safely under `thumbs_dir`, rejecting traversal or absolute paths.
+pub fn resolve_safe_thumb_path(thumbs_dir: &Path, rel_path: &str) -> Option<PathBuf> {
+    let trimmed = rel_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute() {
+        return None;
+    }
+    let mut joined = thumbs_dir.to_path_buf();
+    let mut has_normal = false;
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                joined.push(seg);
+                has_normal = true;
+            }
+            _ => return None,
+        }
+    }
+    has_normal.then_some(joined)
+}
+
+/// Read a thumbnail file with a hard byte ceiling to avoid unbounded memory reads.
+pub fn read_bounded_thumb_bytes(thumbs_dir: &Path, rel_path: &str) -> Option<Vec<u8>> {
+    let full_path = resolve_safe_thumb_path(thumbs_dir, rel_path)?;
+    let meta = std::fs::metadata(&full_path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_THUMB_FILE_BYTES {
+        return None;
+    }
+    let file = std::fs::File::open(&full_path).ok()?;
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(256 * 1024));
+    file.take(MAX_THUMB_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_THUMB_FILE_BYTES {
+        return None;
+    }
+    Some(bytes)
+}
 
 // ── Library Cover Thumbnail Worker ───────────────────────────────────────────
 
@@ -39,26 +85,29 @@ where
     F: Fn(i64) + Send + 'static,
 {
     let (tx, rx) = bounded::<ThumbRequest>(256);
-    std::thread::Builder::new()
+    if let Err(err) = std::thread::Builder::new()
         .name("dv-thumb-worker".to_string())
         .spawn(move || {
             for req in rx {
-                let full_path = thumbs_dir.join(&req.thumb_rel_path);
-                let Ok(bytes) = std::fs::read(&full_path) else {
+                let Some(bytes) = read_bounded_thumb_bytes(&thumbs_dir, &req.thumb_rel_path) else {
                     continue;
                 };
                 let target_w = req
                     .target_width
                     .clamp(GRID_THUMB_MIN_WIDTH, GRID_THUMB_MAX_WIDTH);
-                if let Ok(decoded) = decode_and_prescale(PagePayload::Encoded(bytes), target_w) {
-                    if let Ok(mut cache) = thumb_cache.lock() {
-                        cache.insert(req.book_id, decoded);
-                    }
-                    on_ready(req.book_id);
-                }
+                let Ok(decoded) = decode_and_prescale(PagePayload::Encoded(bytes), target_w) else {
+                    continue;
+                };
+                thumb_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(req.book_id, decoded);
+                on_ready(req.book_id);
             }
         })
-        .expect("spawn thumb worker");
+    {
+        eprintln!("[dv-thumb-worker] failed to spawn: {err}");
+    }
     tx
 }
 
@@ -95,74 +144,78 @@ pub enum DetailThumbEvent {
     },
 }
 
+fn handle_detail_thumb_request<F>(
+    req: DetailThumbRequest,
+    active_gen: &mut u64,
+    container: &mut Option<Box<dyn BookContainer>>,
+    on_event: &F,
+) where
+    F: Fn(DetailThumbEvent),
+{
+    match req {
+        DetailThumbRequest::OpenBook { book_gen, path } => {
+            *active_gen = book_gen;
+            *container = open_book(&path).ok();
+        }
+        DetailThumbRequest::CloseBook => {
+            *active_gen = 0;
+            *container = None;
+        }
+        DetailThumbRequest::DecodeCover {
+            book_gen,
+            target_width,
+        } => {
+            let Some(book) = container.as_mut().filter(|_| book_gen == *active_gen) else {
+                return;
+            };
+            let w = target_width.clamp(DETAIL_COVER_MIN_WIDTH, DETAIL_COVER_MAX_WIDTH);
+            let Ok(payload) = book.cover_payload(w) else {
+                return;
+            };
+            if let Ok(image) = decode_and_prescale(payload, w) {
+                on_event(DetailThumbEvent::CoverReady { book_gen, image });
+            }
+        }
+        DetailThumbRequest::DecodePage {
+            book_gen,
+            page_index,
+            target_width,
+        } => {
+            let Some(book) = container.as_mut().filter(|_| book_gen == *active_gen) else {
+                return;
+            };
+            let w = target_width.clamp(DETAIL_PAGE_THUMB_MIN_WIDTH, DETAIL_PAGE_THUMB_MAX_WIDTH);
+            let Ok(payload) = book.load_page(page_index, w, 0) else {
+                return;
+            };
+            if let Ok(image) = decode_and_prescale(payload, w) {
+                on_event(DetailThumbEvent::PageReady {
+                    book_gen,
+                    page_index,
+                    image,
+                });
+            }
+        }
+    }
+}
+
 pub fn spawn_detail_thumb_worker<F>(on_event: F) -> Sender<DetailThumbRequest>
 where
     F: Fn(DetailThumbEvent) + Send + 'static,
 {
-    let (tx, rx) = unbounded::<DetailThumbRequest>();
-    std::thread::Builder::new()
+    let (tx, rx) = bounded::<DetailThumbRequest>(DETAIL_THUMB_QUEUE_CAPACITY);
+    if let Err(err) = std::thread::Builder::new()
         .name("dv-detail-thumb-worker".to_string())
         .spawn(move || {
             let mut active_gen = 0u64;
             let mut container: Option<Box<dyn BookContainer>> = None;
-
             for req in rx {
-                match req {
-                    DetailThumbRequest::OpenBook { book_gen, path } => {
-                        active_gen = book_gen;
-                        container = open_book(&path).ok();
-                    }
-                    DetailThumbRequest::CloseBook => {
-                        active_gen = 0;
-                        container = None;
-                    }
-                    DetailThumbRequest::DecodeCover {
-                        book_gen,
-                        target_width,
-                    } => {
-                        if book_gen != active_gen {
-                            continue;
-                        }
-                        let Some(book) = container.as_mut() else {
-                            continue;
-                        };
-                        let w = target_width.clamp(DETAIL_COVER_MIN_WIDTH, DETAIL_COVER_MAX_WIDTH);
-                        if let Ok(payload) = book.cover_payload(w)
-                            && let Ok(decoded) = decode_and_prescale(payload, w)
-                        {
-                            on_event(DetailThumbEvent::CoverReady {
-                                book_gen,
-                                image: decoded,
-                            });
-                        }
-                    }
-                    DetailThumbRequest::DecodePage {
-                        book_gen,
-                        page_index,
-                        target_width,
-                    } => {
-                        if book_gen != active_gen {
-                            continue;
-                        }
-                        let Some(book) = container.as_mut() else {
-                            continue;
-                        };
-                        let w = target_width
-                            .clamp(DETAIL_PAGE_THUMB_MIN_WIDTH, DETAIL_PAGE_THUMB_MAX_WIDTH);
-                        if let Ok(payload) = book.load_page(page_index, w, 0)
-                            && let Ok(decoded) = decode_and_prescale(payload, w)
-                        {
-                            on_event(DetailThumbEvent::PageReady {
-                                book_gen,
-                                page_index,
-                                image: decoded,
-                            });
-                        }
-                    }
-                }
+                handle_detail_thumb_request(req, &mut active_gen, &mut container, &on_event);
             }
         })
-        .expect("spawn detail thumb worker");
+    {
+        eprintln!("[dv-detail-thumb-worker] failed to spawn: {err}");
+    }
     tx
 }
 
@@ -206,6 +259,278 @@ pub enum ReaderEvent {
     Error(String),
 }
 
+struct ReaderWorkerState<'a, F> {
+    active_book: Option<Box<dyn BookContainer>>,
+    raw_sources: HashMap<usize, DecodedImage>,
+    page_cache: &'a Arc<Mutex<PageCache>>,
+    gen_counter: &'a Arc<GenerationCounter>,
+    on_event: &'a F,
+}
+
+struct DecodePlanParams {
+    pinned_page: usize,
+    render_config: ReaderRenderConfig,
+    force_solo_page: Option<usize>,
+    gen_id: u64,
+}
+
+impl<F: Fn(ReaderEvent)> ReaderWorkerState<'_, F> {
+    fn clear_active(&mut self) {
+        self.active_book = None;
+        self.raw_sources.clear();
+        self.raw_sources.shrink_to_fit();
+        self.page_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    fn handle_command(&mut self, cmd: ReaderCommand) {
+        match cmd {
+            ReaderCommand::CloseBook => self.clear_active(),
+            ReaderCommand::UpdateCacheCap {
+                max_bytes,
+                pinned_page,
+            } => {
+                self.page_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .set_max_bytes(max_bytes, pinned_page);
+            }
+            ReaderCommand::OpenBook {
+                book_id,
+                path,
+                start_page,
+                render_config,
+                preload_ahead,
+                gen_id,
+            } => self.handle_open_book(
+                book_id,
+                &path,
+                start_page,
+                render_config,
+                preload_ahead,
+                gen_id,
+            ),
+            ReaderCommand::LoadPages {
+                pinned_page,
+                plan,
+                render_config,
+                force_solo_page,
+                gen_id,
+            } => {
+                let params = DecodePlanParams {
+                    pinned_page,
+                    render_config,
+                    force_solo_page,
+                    gen_id,
+                };
+                self.decode_plan(&plan, &params);
+            }
+        }
+    }
+
+    fn handle_open_book(
+        &mut self,
+        book_id: i64,
+        path: &Path,
+        start_page: usize,
+        render_config: ReaderRenderConfig,
+        preload_ahead: usize,
+        gen_id: u64,
+    ) {
+        self.clear_active();
+        if !self.gen_counter.is_current(gen_id) {
+            return;
+        }
+        let book = match open_book(path) {
+            Ok(book) => book,
+            Err(err) => {
+                (self.on_event)(ReaderEvent::Error(err.to_string()));
+                return;
+            }
+        };
+        let count = book.page_count();
+        let badge = book.format().display_badge();
+        let clamped_start = start_page.min(count.saturating_sub(1));
+        (self.on_event)(ReaderEvent::BookOpened {
+            book_id,
+            page_count: count,
+            format_badge: badge,
+        });
+        let plan = plan_preload_indices_with_ahead(clamped_start, count, preload_ahead);
+        let params = DecodePlanParams {
+            pinned_page: clamped_start,
+            render_config,
+            force_solo_page: None,
+            gen_id,
+        };
+        self.active_book = Some(book);
+        self.decode_plan(&plan, &params);
+    }
+
+    fn decode_plan(&mut self, plan: &[usize], params: &DecodePlanParams) {
+        let Some(mut book) = self.active_book.take() else {
+            return;
+        };
+        let cache_max = self
+            .page_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .max_bytes();
+        let max_page_bytes = (cache_max / 3).max(1);
+        let max_raw_bytes = MAX_RAW_SOURCE_BYTES.min((cache_max / 4).max(1));
+
+        // Keep raw decoded source images strictly bounded to the active page (+ partner)
+        // so live resize/zoom/filter re-renders avoid archive I/O without memory bloat.
+        self.raw_sources
+            .retain(|&idx, _| idx == params.pinned_page || idx == params.pinned_page + 1);
+
+        for &page_index in plan {
+            if !self.gen_counter.is_current(params.gen_id) {
+                break;
+            }
+            self.decode_single_page(
+                &mut *book,
+                page_index,
+                params,
+                max_page_bytes,
+                max_raw_bytes,
+            );
+        }
+        self.active_book = Some(book);
+    }
+
+    fn decode_single_page(
+        &mut self,
+        book: &mut dyn BookContainer,
+        page_index: usize,
+        params: &DecodePlanParams,
+        max_page_bytes: usize,
+        max_raw_bytes: usize,
+    ) {
+        let config_hash = params.render_config.signature_hash();
+        let expected_double_opt = if params.render_config.view_mode != ViewMode::DoublePageRtl
+            || params.force_solo_page == Some(page_index)
+        {
+            Some(false)
+        } else {
+            None
+        };
+        let already_cached = self
+            .page_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_matching_config(page_index, config_hash, expected_double_opt);
+        if already_cached {
+            let is_primary = page_index == params.pinned_page
+                || (params.render_config.view_mode == ViewMode::DoublePageRtl
+                    && page_index == params.pinned_page + 1);
+            if is_primary {
+                (self.on_event)(ReaderEvent::PageReady {
+                    page_index,
+                    gen_id: params.gen_id,
+                });
+            }
+            return;
+        }
+
+        let Some(raw) = self.load_or_reuse_raw(book, page_index, params, max_raw_bytes) else {
+            return;
+        };
+        if !self.gen_counter.is_current(params.gen_id) {
+            return;
+        }
+
+        let is_double_spread = resolve_page_double_spread(
+            page_index,
+            params.pinned_page,
+            book.page_count(),
+            raw.is_wide_spread(),
+            params.render_config,
+            params.force_solo_page,
+        );
+        let layout = compute_reader_page_layout(
+            raw.width,
+            raw.height,
+            params.render_config.viewport_w as f32,
+            params.render_config.viewport_h as f32,
+            params.render_config.dpi_scale(),
+            params.render_config.view_mode,
+            params.render_config.zoom(),
+            is_double_spread,
+        );
+        let Ok(rendered) = render_page_from_raw(
+            &raw,
+            layout.target_phys_w,
+            layout.target_phys_h,
+            params.render_config.filter,
+            params.render_config.upscale_small_pages,
+            params.render_config.sharpen,
+            max_page_bytes,
+        ) else {
+            return;
+        };
+        if !self.gen_counter.is_current(params.gen_id) {
+            return;
+        }
+
+        let render_key = PageRenderKey {
+            target_width: rendered.width,
+            target_height: rendered.height,
+            source_width: raw.width,
+            source_height: raw.height,
+            filter: params.render_config.filter,
+            upscale_small_pages: params.render_config.upscale_small_pages,
+            sharpen: params.render_config.sharpen,
+            is_double_spread,
+            config_hash,
+        };
+        self.page_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert_with_key(page_index, rendered, render_key, Some(params.pinned_page));
+        (self.on_event)(ReaderEvent::PageReady {
+            page_index,
+            gen_id: params.gen_id,
+        });
+    }
+
+    fn load_or_reuse_raw(
+        &mut self,
+        book: &mut dyn BookContainer,
+        page_index: usize,
+        params: &DecodePlanParams,
+        max_raw_bytes: usize,
+    ) -> Option<DecodedImage> {
+        let is_pdf = book.format() == BookFormat::Pdf;
+        if !is_pdf && let Some(cached_raw) = self.raw_sources.get(&page_index) {
+            return Some(cached_raw.clone());
+        }
+        let predicted_double = resolve_page_double_spread(
+            page_index,
+            params.pinned_page,
+            book.page_count(),
+            false,
+            params.render_config,
+            params.force_solo_page,
+        );
+        let (hint_w, hint_h) = params.render_config.pdf_render_hint(predicted_double);
+        let payload = book.load_page(page_index, hint_w, hint_h).ok()?;
+        if !self.gen_counter.is_current(params.gen_id) {
+            return None;
+        }
+        let decoded_raw = decode_raw_rgba(payload).ok()?;
+        if !is_pdf
+            && (page_index == params.pinned_page || page_index == params.pinned_page + 1)
+            && decoded_raw.byte_size() <= max_raw_bytes
+        {
+            self.raw_sources.insert(page_index, decoded_raw.clone());
+        }
+        Some(decoded_raw)
+    }
+}
+
 pub fn spawn_reader_worker<F>(
     page_cache: Arc<Mutex<PageCache>>,
     gen_counter: Arc<GenerationCounter>,
@@ -214,108 +539,24 @@ pub fn spawn_reader_worker<F>(
 where
     F: Fn(ReaderEvent) + Send + 'static,
 {
-    let (tx, rx): (Sender<ReaderCommand>, Receiver<ReaderCommand>) = unbounded();
-    std::thread::Builder::new()
+    let (tx, rx) = bounded::<ReaderCommand>(READER_QUEUE_CAPACITY);
+    if let Err(err) = std::thread::Builder::new()
         .name("dv-reader-worker".to_string())
         .spawn(move || {
-            let mut active_book: Option<Box<dyn BookContainer>> = None;
-            let mut raw_sources: HashMap<usize, DecodedImage> = HashMap::new();
-
+            let mut state = ReaderWorkerState {
+                active_book: None,
+                raw_sources: HashMap::new(),
+                page_cache: &page_cache,
+                gen_counter: &gen_counter,
+                on_event: &on_event,
+            };
             for cmd in rx {
-                match cmd {
-                    ReaderCommand::CloseBook => {
-                        active_book = None;
-                        raw_sources.clear();
-                        raw_sources.shrink_to_fit();
-                        if let Ok(mut cache) = page_cache.lock() {
-                            cache.clear();
-                        }
-                    }
-                    ReaderCommand::UpdateCacheCap {
-                        max_bytes,
-                        pinned_page,
-                    } => {
-                        if let Ok(mut cache) = page_cache.lock() {
-                            cache.set_max_bytes(max_bytes, pinned_page);
-                        }
-                    }
-                    ReaderCommand::OpenBook {
-                        book_id,
-                        path,
-                        start_page,
-                        render_config,
-                        preload_ahead,
-                        gen_id,
-                    } => {
-                        active_book = None;
-                        raw_sources.clear();
-                        if let Ok(mut cache) = page_cache.lock() {
-                            cache.clear();
-                        }
-                        if !gen_counter.is_current(gen_id) {
-                            continue;
-                        }
-                        match open_book(&path) {
-                            Ok(mut book) => {
-                                let count = book.page_count();
-                                let badge = book.format().display_badge();
-                                let clamped_start = start_page.min(count.saturating_sub(1));
-                                on_event(ReaderEvent::BookOpened {
-                                    book_id,
-                                    page_count: count,
-                                    format_badge: badge,
-                                });
-                                let plan = plan_preload_indices_with_ahead(
-                                    clamped_start,
-                                    count,
-                                    preload_ahead,
-                                );
-                                decode_plan(
-                                    &mut *book,
-                                    &mut raw_sources,
-                                    clamped_start,
-                                    &plan,
-                                    render_config,
-                                    None,
-                                    gen_id,
-                                    &page_cache,
-                                    &gen_counter,
-                                    &on_event,
-                                );
-                                active_book = Some(book);
-                            }
-                            Err(e) => {
-                                on_event(ReaderEvent::Error(e.to_string()));
-                            }
-                        }
-                    }
-                    ReaderCommand::LoadPages {
-                        pinned_page,
-                        plan,
-                        render_config,
-                        force_solo_page,
-                        gen_id,
-                    } => {
-                        let Some(book) = active_book.as_mut() else {
-                            continue;
-                        };
-                        decode_plan(
-                            &mut **book,
-                            &mut raw_sources,
-                            pinned_page,
-                            &plan,
-                            render_config,
-                            force_solo_page,
-                            gen_id,
-                            &page_cache,
-                            &gen_counter,
-                            &on_event,
-                        );
-                    }
-                }
+                state.handle_command(cmd);
             }
         })
-        .expect("spawn reader worker");
+    {
+        eprintln!("[dv-reader-worker] failed to spawn: {err}");
+    }
     tx
 }
 
@@ -355,152 +596,9 @@ fn resolve_page_double_spread(
     ) {
         return true;
     }
-    // Check if `page_index` is the trailing partner of the previous page in standard pairing
     if config.double_page_single_cover {
         page_index >= 2 && page_index.is_multiple_of(2)
     } else {
         !page_index.is_multiple_of(2)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn decode_plan<F>(
-    book: &mut dyn BookContainer,
-    raw_sources: &mut HashMap<usize, DecodedImage>,
-    pinned_page: usize,
-    plan: &[usize],
-    render_config: ReaderRenderConfig,
-    force_solo_page: Option<usize>,
-    gen_id: u64,
-    page_cache: &Arc<Mutex<PageCache>>,
-    gen_counter: &Arc<GenerationCounter>,
-    on_event: &F,
-) where
-    F: Fn(ReaderEvent),
-{
-    let page_count = book.page_count();
-    let is_pdf = book.format() == BookFormat::Pdf;
-    let config_hash = render_config.signature_hash();
-    let max_page_bytes = page_cache
-        .lock()
-        .map(|c| (c.max_bytes() / 3).max(1))
-        .unwrap_or(64 * 1024 * 1024);
-
-    // Keep raw decoded source images strictly bounded to the active page (+ partner)
-    // so live resize/zoom/filter re-renders avoid archive I/O without memory bloat.
-    raw_sources.retain(|&idx, _| idx == pinned_page || idx == pinned_page + 1);
-
-    for &page_index in plan {
-        if !gen_counter.is_current(gen_id) {
-            return;
-        }
-        let expected_double_opt = if render_config.view_mode != ViewMode::DoublePageRtl
-            || force_solo_page == Some(page_index)
-        {
-            Some(false)
-        } else {
-            None
-        };
-        let already_cached = page_cache
-            .lock()
-            .map(|c| c.contains_matching_config(page_index, config_hash, expected_double_opt))
-            .unwrap_or(false);
-        if already_cached {
-            if page_index == pinned_page
-                || (render_config.view_mode == ViewMode::DoublePageRtl
-                    && page_index == pinned_page + 1)
-            {
-                on_event(ReaderEvent::PageReady { page_index, gen_id });
-            }
-            continue;
-        }
-
-        let raw = if !is_pdf
-            && let Some(cached_raw) = raw_sources.get(&page_index)
-        {
-            cached_raw.clone()
-        } else {
-            let predicted_double = resolve_page_double_spread(
-                page_index,
-                pinned_page,
-                page_count,
-                false,
-                render_config,
-                force_solo_page,
-            );
-            let (hint_w, hint_h) = render_config.pdf_render_hint(predicted_double);
-            let Ok(payload) = book.load_page(page_index, hint_w, hint_h) else {
-                continue;
-            };
-            if !gen_counter.is_current(gen_id) {
-                return;
-            }
-            let Ok(decoded_raw) = decode_raw_rgba(payload) else {
-                continue;
-            };
-            if !is_pdf
-                && (page_index == pinned_page || page_index == pinned_page + 1)
-                && decoded_raw.byte_size() <= MAX_RAW_SOURCE_BYTES
-            {
-                raw_sources.insert(page_index, decoded_raw.clone());
-            }
-            decoded_raw
-        };
-
-        if !gen_counter.is_current(gen_id) {
-            return;
-        }
-
-        let is_double_spread = resolve_page_double_spread(
-            page_index,
-            pinned_page,
-            page_count,
-            raw.is_wide_spread(),
-            render_config,
-            force_solo_page,
-        );
-        let layout = compute_reader_page_layout(
-            raw.width,
-            raw.height,
-            render_config.viewport_w as f32,
-            render_config.viewport_h as f32,
-            render_config.dpi_scale(),
-            render_config.view_mode,
-            render_config.zoom(),
-            is_double_spread,
-        );
-
-        let Ok(rendered) = render_page_from_raw(
-            &raw,
-            layout.target_phys_w,
-            layout.target_phys_h,
-            render_config.filter,
-            render_config.upscale_small_pages,
-            render_config.sharpen,
-            max_page_bytes,
-        ) else {
-            continue;
-        };
-
-        if !gen_counter.is_current(gen_id) {
-            return;
-        }
-
-        let render_key = PageRenderKey {
-            target_width: rendered.width,
-            target_height: rendered.height,
-            source_width: raw.width,
-            source_height: raw.height,
-            filter: render_config.filter,
-            upscale_small_pages: render_config.upscale_small_pages,
-            sharpen: render_config.sharpen,
-            is_double_spread,
-            config_hash,
-        };
-
-        if let Ok(mut cache) = page_cache.lock() {
-            cache.insert_with_key(page_index, rendered, render_key, Some(pinned_page));
-        }
-        on_event(ReaderEvent::PageReady { page_index, gen_id });
     }
 }

@@ -8,14 +8,20 @@
 use crate::archive::natural_sort::{
     is_supported_image_ext, is_valid_archive_image_entry, natural_cmp,
 };
-use crate::archive::{BookContainer, EmbeddedMeta, PagePayload};
+use crate::archive::{
+    BookContainer, EmbeddedMeta, MAX_ARCHIVE_PAGE_BYTES, PagePayload, map_zip_open_error,
+    read_zip_entry_capped,
+};
 use crate::error::ArchiveError;
 use crate::model::BookFormat;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::BufReader;
 use std::path::Path;
 use zip::ZipArchive;
+
+const MAX_EPUB_XML_BYTES: usize = 4 * 1024 * 1024;
+const MAX_EPUB_SPINE_XHTML_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 pub struct EpubContainer {
     archive: ZipArchive<BufReader<File>>,
@@ -74,14 +80,12 @@ impl EpubContainer {
             .page_indices
             .get(index)
             .ok_or(ArchiveError::PageOutOfBounds { index, count })?;
-        let mut entry = self
+        let entry = self
             .archive
             .by_index(entry_idx)
-            .map_err(|e| ArchiveError::CorruptArchive(e.to_string()))?;
-        let cap = usize::try_from(entry.size()).unwrap_or(0).min(64 * 1024 * 1024);
-        let mut buf = Vec::with_capacity(cap);
-        entry.read_to_end(&mut buf)?;
-        Ok(buf)
+            .map_err(map_zip_open_error)?;
+        let size_hint = entry.size();
+        read_zip_entry_capped(entry, MAX_ARCHIVE_PAGE_BYTES, size_hint, "EPUB 頁面")
     }
 }
 
@@ -119,10 +123,68 @@ fn read_zip_text(
 ) -> Option<String> {
     let key = normalize_zip_path(path).to_ascii_lowercase();
     let idx = *entry_map.get(&key)?;
-    let mut entry = archive.by_index(idx).ok()?;
-    let mut text = String::new();
-    entry.read_to_string(&mut text).ok()?;
-    Some(text)
+    let entry = archive.by_index(idx).ok()?;
+    let size_hint = entry.size();
+    let bytes = read_zip_entry_capped(entry, MAX_EPUB_XML_BYTES, size_hint, "EPUB XML").ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn build_opf_manifest<'a>(
+    opf_doc: &'a roxmltree::Document<'a>,
+    opf_dir: &str,
+) -> HashMap<&'a str, (String, String)> {
+    let mut manifest = HashMap::new();
+    for node in opf_doc.descendants() {
+        if !node.has_tag_name("item") {
+            continue;
+        }
+        let (Some(id), Some(href)) = (node.attribute("id"), node.attribute("href")) else {
+            continue;
+        };
+        let resolved = resolve_relative_path(opf_dir, &percent_decode(href));
+        let media_type = node.attribute("media-type").unwrap_or("").to_string();
+        manifest.insert(id, (resolved, media_type));
+    }
+    manifest
+}
+
+fn push_resolved_image_entry(
+    entry_map: &HashMap<String, usize>,
+    resolved_path: &str,
+    seen: &mut HashSet<usize>,
+    page_indices: &mut Vec<usize>,
+) {
+    let key = resolved_path.to_ascii_lowercase();
+    let Some(&idx) = entry_map.get(&key) else {
+        return;
+    };
+    if seen.insert(idx) {
+        page_indices.push(idx);
+    }
+}
+
+fn collect_xhtml_image_pages(
+    archive: &mut ZipArchive<BufReader<File>>,
+    entry_map: &HashMap<String, usize>,
+    item_path: &str,
+    total_xhtml_bytes: &mut usize,
+    seen: &mut HashSet<usize>,
+    page_indices: &mut Vec<usize>,
+) {
+    if *total_xhtml_bytes >= MAX_EPUB_SPINE_XHTML_TOTAL_BYTES {
+        return;
+    }
+    let Some(xhtml) = read_zip_text(archive, entry_map, item_path) else {
+        return;
+    };
+    *total_xhtml_bytes = total_xhtml_bytes.saturating_add(xhtml.len());
+    let xhtml_dir = parent_dir(item_path);
+    for img_ref in extract_image_refs_from_xhtml(&xhtml) {
+        let resolved = resolve_relative_path(&xhtml_dir, &percent_decode(&img_ref));
+        if is_supported_image_ext(&resolved) {
+            push_resolved_image_entry(entry_map, &resolved, seen, page_indices);
+        }
+    }
 }
 
 fn parse_epub_spine_and_meta(
@@ -144,23 +206,12 @@ fn parse_epub_spine_and_meta(
 
     let opf_dir = parent_dir(&opf_path);
     let meta = extract_opf_metadata(&opf_doc);
-
-    // Map manifest id -> (resolved_path, media_type)
-    let mut manifest: HashMap<&str, (String, String)> = HashMap::new();
-    for node in opf_doc.descendants() {
-        if node.has_tag_name("item")
-            && let (Some(id), Some(href)) = (node.attribute("id"), node.attribute("href"))
-        {
-            let resolved = resolve_relative_path(&opf_dir, &percent_decode(href));
-            let media_type = node.attribute("media-type").unwrap_or("").to_string();
-            manifest.insert(id, (resolved, media_type));
-        }
-    }
+    let manifest = build_opf_manifest(&opf_doc, &opf_dir);
 
     let mut page_indices: Vec<usize> = Vec::new();
     let mut seen: HashSet<usize> = HashSet::new();
+    let mut total_xhtml_bytes = 0usize;
 
-    // Traverse <spine><itemref idref="..."/></spine> in exact reading order
     for node in opf_doc.descendants() {
         if !node.has_tag_name("itemref") {
             continue;
@@ -171,33 +222,19 @@ fn parse_epub_spine_and_meta(
         let Some((item_path, media_type)) = manifest.get(idref) else {
             continue;
         };
-
-        if is_supported_image_ext(item_path)
-            || (media_type.starts_with("image/") && !media_type.contains("svg"))
-        {
-            let key = item_path.to_ascii_lowercase();
-            if let Some(&idx) = entry_map.get(&key)
-                && seen.insert(idx)
-            {
-                page_indices.push(idx);
-            }
-            continue;
-        }
-
-        if let Some(xhtml) = read_zip_text(archive, entry_map, item_path) {
-            let xhtml_dir = parent_dir(item_path);
-            for img_ref in extract_image_refs_from_xhtml(&xhtml) {
-                let resolved = resolve_relative_path(&xhtml_dir, &percent_decode(&img_ref));
-                if !is_supported_image_ext(&resolved) {
-                    continue;
-                }
-                let key = resolved.to_ascii_lowercase();
-                if let Some(&idx) = entry_map.get(&key)
-                    && seen.insert(idx)
-                {
-                    page_indices.push(idx);
-                }
-            }
+        let is_direct_img = is_supported_image_ext(item_path)
+            || (media_type.starts_with("image/") && !media_type.contains("svg"));
+        if is_direct_img {
+            push_resolved_image_entry(entry_map, item_path, &mut seen, &mut page_indices);
+        } else {
+            collect_xhtml_image_pages(
+                archive,
+                entry_map,
+                item_path,
+                &mut total_xhtml_bytes,
+                &mut seen,
+                &mut page_indices,
+            );
         }
     }
 
@@ -253,31 +290,26 @@ fn extract_opf_metadata(doc: &roxmltree::Document<'_>) -> Option<EmbeddedMeta> {
     found_any.then_some(meta)
 }
 
+fn extract_element_image_ref(node: roxmltree::Node<'_, '_>) -> Option<String> {
+    if !node.is_element() {
+        return None;
+    }
+    match node.tag_name().name() {
+        "img" => node.attribute("src").map(|s| s.trim().to_string()),
+        "image" => node
+            .attributes()
+            .find(|a| a.name() == "href")
+            .map(|a| a.value().trim().to_string()),
+        _ => None,
+    }
+}
+
 fn extract_image_refs_from_xhtml(xhtml: &str) -> Vec<String> {
     if let Ok(doc) = roxmltree::Document::parse(xhtml) {
-        let mut refs = Vec::new();
-        for node in doc.descendants() {
-            if !node.is_element() {
-                continue;
-            }
-            match node.tag_name().name() {
-                "img" => {
-                    if let Some(src) = node.attribute("src") {
-                        refs.push(src.trim().to_string());
-                    }
-                }
-                "image" => {
-                    // Handles both SVG `<image xlink:href="...">` and `<image href="...">`
-                    for attr in node.attributes() {
-                        if attr.name() == "href" {
-                            refs.push(attr.value().trim().to_string());
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        let refs: Vec<String> = doc
+            .descendants()
+            .filter_map(extract_element_image_ref)
+            .collect();
         if !refs.is_empty() {
             return refs;
         }

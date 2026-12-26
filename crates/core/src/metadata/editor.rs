@@ -5,6 +5,7 @@
 //! - Filename auto-parse merge helper
 
 use crate::metadata::filename_parser::parse_doujin_filename;
+use crate::metadata::language_tag_to_badge;
 use crate::model::{Tag, TagInput, TagNamespace};
 use std::collections::{HashMap, HashSet};
 
@@ -72,72 +73,72 @@ fn split_namespace_prefix(s: &str) -> Option<(TagNamespace, &str)> {
     Some((ns, rest))
 }
 
+fn lookup_dict_tag(
+    ns: TagNamespace,
+    raw_trimmed: &str,
+    normalized: &str,
+    dict: &TranslationDict,
+) -> Option<TagInput> {
+    if let Some(zh) = dict.get(&(ns, normalized.to_string())) {
+        return Some(TagInput {
+            namespace: ns,
+            name: normalized.to_string(),
+            name_zh: Some(zh.clone()),
+        });
+    }
+    if raw_trimmed.is_ascii() {
+        return None;
+    }
+    let same_ns = dict
+        .iter()
+        .find(|((d_ns, _), zh)| *d_ns == ns && zh.eq_ignore_ascii_case(raw_trimmed));
+    let hit = same_ns.or_else(|| {
+        dict.iter()
+            .find(|((_, _), zh)| zh.eq_ignore_ascii_case(raw_trimmed))
+    })?;
+    Some(TagInput {
+        namespace: hit.0.0,
+        name: hit.0.1.clone(),
+        name_zh: Some(hit.1.clone()),
+    })
+}
+
+fn lookup_builtin_preset(
+    ns: TagNamespace,
+    raw_trimmed: &str,
+    normalized: &str,
+) -> Option<TagInput> {
+    let presets: &[(&str, &str)] = match ns {
+        TagNamespace::Language => LANGUAGE_PRESETS,
+        TagNamespace::Category => CATEGORY_PRESETS,
+        _ => return None,
+    };
+    presets
+        .iter()
+        .find(|&&(en, zh)| normalized == en || raw_trimmed == zh)
+        .map(|&(en, zh)| TagInput {
+            namespace: ns,
+            name: en.to_string(),
+            name_zh: Some(zh.to_string()),
+        })
+}
+
 fn resolve_tag_with_dict(
     ns: TagNamespace,
     raw_name: &str,
     dict: Option<&TranslationDict>,
 ) -> TagInput {
-    let normalized = raw_name.trim().to_ascii_lowercase();
+    let raw_trimmed = raw_name.trim();
+    let normalized = raw_trimmed.to_ascii_lowercase();
 
-    // 1. Direct canonical match in dict under chosen namespace
-    if let Some(d) = dict {
-        if let Some(zh) = d.get(&(ns, normalized.clone())) {
-            return TagInput {
-                namespace: ns,
-                name: normalized,
-                name_zh: Some(zh.clone()),
-            };
-        }
-
-        // 2. Exact Chinese label reverse-lookup (prefer selected namespace first, then any namespace)
-        let raw_trimmed = raw_name.trim();
-        if !raw_trimmed.is_ascii() {
-            if let Some(((_, en), zh)) = d
-                .iter()
-                .find(|((d_ns, _), zh)| *d_ns == ns && zh.eq_ignore_ascii_case(raw_trimmed))
-            {
-                return TagInput {
-                    namespace: ns,
-                    name: en.clone(),
-                    name_zh: Some(zh.clone()),
-                };
-            }
-            if let Some(((d_ns, en), zh)) = d
-                .iter()
-                .find(|((_, _), zh)| zh.eq_ignore_ascii_case(raw_trimmed))
-            {
-                return TagInput {
-                    namespace: *d_ns,
-                    name: en.clone(),
-                    name_zh: Some(zh.clone()),
-                };
-            }
-        }
+    if let Some(d) = dict
+        && let Some(resolved) = lookup_dict_tag(ns, raw_trimmed, &normalized, d)
+    {
+        return resolved;
     }
-
-    // 3. Built-in Chinese preset reverse-lookup for Language / Category even without EhTagTranslation
-    if ns == TagNamespace::Language {
-        for &(en, zh) in LANGUAGE_PRESETS {
-            if normalized == en || raw_name.trim() == zh {
-                return TagInput {
-                    namespace: ns,
-                    name: en.to_string(),
-                    name_zh: Some(zh.to_string()),
-                };
-            }
-        }
-    } else if ns == TagNamespace::Category {
-        for &(en, zh) in CATEGORY_PRESETS {
-            if normalized == en || raw_name.trim() == zh {
-                return TagInput {
-                    namespace: ns,
-                    name: en.to_string(),
-                    name_zh: Some(zh.to_string()),
-                };
-            }
-        }
+    if let Some(preset) = lookup_builtin_preset(ns, raw_trimmed, &normalized) {
+        return preset;
     }
-
     TagInput::new(ns, normalized)
 }
 
@@ -177,13 +178,11 @@ pub fn infer_language_badge_from_tags(tags: &[TagInput]) -> String {
         if t.namespace != TagNamespace::Language {
             continue;
         }
-        match t.name.trim().to_ascii_lowercase().as_str() {
-            "chinese" | "中文" => return "中".to_string(),
-            "english" | "英文" => return "英".to_string(),
-            "korean" | "韓文" => return "韓".to_string(),
-            "japanese" | "日文" => return "日".to_string(),
-            "translated" => has_translated = true,
-            _ => {}
+        if let Some(badge) = language_tag_to_badge(&t.name) {
+            return badge.to_string();
+        }
+        if t.name.trim().eq_ignore_ascii_case("translated") {
+            has_translated = true;
         }
     }
     if has_translated {
@@ -228,6 +227,77 @@ pub fn language_badge_to_choice_index(badge: &str, tags: &[TagInput]) -> i32 {
 /// Combines library DB matches (popular or autocomplete), built-in presets for `Language`/`Category`,
 /// and EhTagTranslation dictionary entries (searching both English and Chinese labels), while
 /// excluding tags already present on the book.
+struct SuggestionCollector {
+    existing: HashSet<(TagNamespace, String)>,
+    seen: HashSet<(TagNamespace, String)>,
+    out: Vec<Tag>,
+    limit: usize,
+}
+
+impl SuggestionCollector {
+    fn new(existing_tags: &[TagInput], limit: usize) -> Self {
+        let existing = existing_tags
+            .iter()
+            .map(|t| (t.namespace, t.name.trim().to_ascii_lowercase()))
+            .collect();
+        Self {
+            existing,
+            seen: HashSet::new(),
+            out: Vec::with_capacity(limit),
+            limit,
+        }
+    }
+
+    fn push(&mut self, ns: TagNamespace, name: String, name_zh: String, count: i64) -> bool {
+        if self.out.len() >= self.limit {
+            return false;
+        }
+        let norm = name.trim().to_ascii_lowercase();
+        if norm.is_empty()
+            || self.existing.contains(&(ns, norm.clone()))
+            || !self.seen.insert((ns, norm.clone()))
+        {
+            return true;
+        }
+        self.out.push(Tag {
+            id: 0,
+            namespace: ns,
+            name: norm,
+            name_zh,
+            book_count: count,
+        });
+        self.out.len() < self.limit
+    }
+}
+
+fn push_dict_suggestions(
+    collector: &mut SuggestionCollector,
+    dict: &TranslationDict,
+    target_ns: TagNamespace,
+    explicit_ns: Option<TagNamespace>,
+    term_lower: &str,
+) {
+    let mut dict_hits: Vec<(bool, TagNamespace, &str, &str)> = Vec::new();
+    for ((ns, en), zh) in dict {
+        if explicit_ns.is_some_and(|e| e != *ns) {
+            continue;
+        }
+        if en.contains(term_lower) || zh.to_ascii_lowercase().contains(term_lower) {
+            dict_hits.push((*ns == target_ns, *ns, en.as_str(), zh.as_str()));
+        }
+    }
+    dict_hits.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.2.len().cmp(&b.2.len()))
+            .then_with(|| a.2.cmp(b.2))
+    });
+    for (_, ns, en, zh) in dict_hits {
+        if !collector.push(ns, en.to_string(), zh.to_string(), 0) {
+            break;
+        }
+    }
+}
+
 pub fn build_tag_suggestions(
     selected_ns: TagNamespace,
     query: &str,
@@ -236,13 +306,7 @@ pub fn build_tag_suggestions(
     dict: Option<&TranslationDict>,
     limit: usize,
 ) -> Vec<Tag> {
-    let existing: HashSet<(TagNamespace, String)> = existing_tags
-        .iter()
-        .map(|t| (t.namespace, t.name.trim().to_ascii_lowercase()))
-        .collect();
-    let mut seen: HashSet<(TagNamespace, String)> = HashSet::new();
-    let mut out = Vec::with_capacity(limit);
-
+    let mut collector = SuggestionCollector::new(existing_tags, limit);
     let trimmed = query.trim();
     let (explicit_ns, raw_term) = split_namespace_prefix(trimmed)
         .map(|(ns, rest)| (Some(ns), rest.trim()))
@@ -250,92 +314,41 @@ pub fn build_tag_suggestions(
     let target_ns = explicit_ns.unwrap_or(selected_ns);
     let term_lower = raw_term.to_ascii_lowercase();
 
-    let mut try_push = |ns: TagNamespace, name: String, name_zh: String, count: i64| -> bool {
-        if out.len() >= limit {
-            return false;
-        }
-        let norm = name.trim().to_ascii_lowercase();
-        if norm.is_empty()
-            || existing.contains(&(ns, norm.clone()))
-            || !seen.insert((ns, norm.clone()))
-        {
-            return true;
-        }
-        out.push(Tag {
-            id: 0,
-            namespace: ns,
-            name: norm,
-            name_zh,
-            book_count: count,
-        });
-        out.len() < limit
-    };
-
-    // 1. Prioritize DB tags matching the target namespace
-    for t in db_matches {
-        if t.namespace == target_ns
-            && !try_push(t.namespace, t.name.clone(), t.name_zh.clone(), t.book_count)
-        {
-            return out;
+    for t in db_matches.iter().filter(|t| t.namespace == target_ns) {
+        if !collector.push(t.namespace, t.name.clone(), t.name_zh.clone(), t.book_count) {
+            return collector.out;
         }
     }
 
-    // 2. Built-in presets for Language & Category
     let presets: &[(&str, &str)] = match target_ns {
         TagNamespace::Language => LANGUAGE_PRESETS,
         TagNamespace::Category => CATEGORY_PRESETS,
         _ => &[],
     };
     for &(en, zh) in presets {
-        if (term_lower.is_empty()
+        let matched = term_lower.is_empty()
             || en.contains(&term_lower)
-            || zh.to_ascii_lowercase().contains(&term_lower))
-            && !try_push(target_ns, en.to_string(), zh.to_string(), 0)
-        {
-            return out;
+            || zh.to_ascii_lowercase().contains(&term_lower);
+        if matched && !collector.push(target_ns, en.to_string(), zh.to_string(), 0) {
+            return collector.out;
         }
     }
 
-    // 3. Remaining DB matches across other namespaces (helpful when user searches without switching pill)
     if !term_lower.is_empty() && explicit_ns.is_none() {
-        for t in db_matches {
-            if t.namespace != target_ns
-                && !try_push(t.namespace, t.name.clone(), t.name_zh.clone(), t.book_count)
-            {
-                return out;
+        for t in db_matches.iter().filter(|t| t.namespace != target_ns) {
+            if !collector.push(t.namespace, t.name.clone(), t.name_zh.clone(), t.book_count) {
+                return collector.out;
             }
         }
     }
 
-    // 4. EhTagTranslation dictionary matches when user is typing
     if !term_lower.is_empty()
         && let Some(d) = dict
     {
-        let mut dict_hits: Vec<(bool, TagNamespace, &str, &str)> = Vec::new();
-        for ((ns, en), zh) in d {
-            if explicit_ns.is_some_and(|e| e != *ns) {
-                continue;
-            }
-            let en_match = en.contains(&term_lower);
-            let zh_match = zh.to_ascii_lowercase().contains(&term_lower);
-            if en_match || zh_match {
-                let preferred = *ns == target_ns;
-                dict_hits.push((preferred, *ns, en.as_str(), zh.as_str()));
-            }
-        }
-        dict_hits.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| a.2.len().cmp(&b.2.len()))
-                .then_with(|| a.2.cmp(b.2))
-        });
-        for (_, ns, en, zh) in dict_hits {
-            if !try_push(ns, en.to_string(), zh.to_string(), 0) {
-                break;
-            }
-        }
+        push_dict_suggestions(&mut collector, d, target_ns, explicit_ns, &term_lower);
     }
 
-    out
+    collector.out
 }
 
 /// Auto-parse `raw_filename` via Tier 0 doujinshi parser and return `(parsed_title, added_tags, language_badge)`.
@@ -389,10 +402,22 @@ mod tests {
 
     fn sample_dict() -> TranslationDict {
         let mut d = HashMap::new();
-        d.insert((TagNamespace::Female, "glasses".to_string()), "眼鏡".to_string());
-        d.insert((TagNamespace::Female, "maid".to_string()), "女僕".to_string());
-        d.insert((TagNamespace::Artist, "unacchi".to_string()), "うなっち".to_string());
-        d.insert((TagNamespace::Language, "chinese".to_string()), "中文".to_string());
+        d.insert(
+            (TagNamespace::Female, "glasses".to_string()),
+            "眼鏡".to_string(),
+        );
+        d.insert(
+            (TagNamespace::Female, "maid".to_string()),
+            "女僕".to_string(),
+        );
+        d.insert(
+            (TagNamespace::Artist, "unacchi".to_string()),
+            "うなっち".to_string(),
+        );
+        d.insert(
+            (TagNamespace::Language, "chinese".to_string()),
+            "中文".to_string(),
+        );
         d
     }
 
@@ -447,28 +472,16 @@ mod tests {
     fn suggestions_rank_db_presets_and_dict_while_excluding_existing() {
         let dict = sample_dict();
         let existing = vec![TagInput::new(TagNamespace::Language, "chinese")];
-        let lang_sugs = build_tag_suggestions(
-            TagNamespace::Language,
-            "",
-            &existing,
-            &[],
-            Some(&dict),
-            8,
-        );
+        let lang_sugs =
+            build_tag_suggestions(TagNamespace::Language, "", &existing, &[], Some(&dict), 8);
         // Must exclude existing "chinese" and still include built-in presets like "translated", "japanese"
         assert!(!lang_sugs.iter().any(|t| t.name == "chinese"));
         assert!(lang_sugs.iter().any(|t| t.name == "translated"));
         assert!(lang_sugs.iter().any(|t| t.name == "japanese"));
 
         // Typing Chinese "女僕" finds "female:maid" from EhTagTranslation dict even with empty DB
-        let dict_sugs = build_tag_suggestions(
-            TagNamespace::Female,
-            "女僕",
-            &[],
-            &[],
-            Some(&dict),
-            8,
-        );
+        let dict_sugs =
+            build_tag_suggestions(TagNamespace::Female, "女僕", &[], &[], Some(&dict), 8);
         assert_eq!(dict_sugs.len(), 1);
         assert_eq!(dict_sugs[0].namespace, TagNamespace::Female);
         assert_eq!(dict_sugs[0].name, "maid");
@@ -484,8 +497,17 @@ mod tests {
         );
         assert_eq!(title, "Moonlight Story");
         assert_eq!(lang, "中");
-        assert!(tags.iter().any(|t| t.namespace == TagNamespace::Artist && t.name == "hoshino"));
-        assert!(tags.iter().any(|t| t.namespace == TagNamespace::Group && t.name == "starclub"));
-        assert!(tags.iter().any(|t| t.namespace == TagNamespace::Language && t.name == "chinese"));
+        assert!(
+            tags.iter()
+                .any(|t| t.namespace == TagNamespace::Artist && t.name == "hoshino")
+        );
+        assert!(
+            tags.iter()
+                .any(|t| t.namespace == TagNamespace::Group && t.name == "starclub")
+        );
+        assert!(
+            tags.iter()
+                .any(|t| t.namespace == TagNamespace::Language && t.name == "chinese")
+        );
     }
 }

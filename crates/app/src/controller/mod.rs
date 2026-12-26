@@ -1,0 +1,591 @@
+//! Application controller bridging Slint UI callbacks with `doujinvault-core`
+//! and background `std::thread` workers (zero polling, zero `tokio`).
+
+mod bindings;
+mod detail;
+mod library;
+mod online_meta;
+mod reader;
+mod reader_nav;
+mod settings;
+mod tag_editor;
+mod tasks;
+
+use crate::MainWindow;
+use crate::models::{
+    BookGridRowModel, DetailThumbRowModel, StripPageModel, decoded_to_slint_image,
+};
+use crate::win_platform;
+use crate::workers::{
+    DetailThumbEvent, DetailThumbRequest, ReaderCommand, spawn_detail_thumb_worker,
+    spawn_reader_worker, spawn_thumb_worker,
+};
+use crossbeam_channel::Sender;
+use doujinvault_core::cache::{
+    GenerationCounter, PageCache, ReaderRenderConfig, ThumbCache, compute_detail_page_thumb_width,
+    compute_grid_thumb_decode_width,
+};
+use doujinvault_core::db::Database;
+use doujinvault_core::metadata::eh_translation::load_eh_translation_file;
+use doujinvault_core::metadata::filename_parser::parse_doujin_filename;
+use doujinvault_core::metadata::language_tag_to_badge;
+use doujinvault_core::metadata::online_fetcher::{FetchedMetadata, OnlineFetchConfig};
+use doujinvault_core::model::{
+    AppSettings, LibraryScope, MetadataStatus, SortOrder, TagInput, TagNamespace, TaxonomyCategory,
+    TaxonomySort, TitleDisplayMode, ViewMode,
+};
+use doujinvault_core::reader_nav::{ReaderNavigator, ScrollAnchor, ViewportMetrics};
+use slint::{ComponentHandle, ModelRc, Weak};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub(super) const LAST_BATCH_SUMMARY_KEY: &str = "last_batch_summary";
+pub(super) const LAST_BATCH_KIND_KEY: &str = "last_batch_status_kind";
+pub(super) const PROGRESS_THROTTLE_MS: u64 = 100;
+const IDLE_CACHE_TRIM_SECS: u64 = 60;
+
+thread_local! {
+    static CONTROLLER: RefCell<Option<Rc<RefCell<AppController>>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn with_controller(f: impl FnOnce(&mut AppController)) {
+    CONTROLLER.with(|slot| {
+        let Some(rc) = slot.borrow().as_ref().cloned() else {
+            return;
+        };
+        match rc.try_borrow_mut() {
+            Ok(mut ctrl) => f(&mut ctrl),
+            Err(err) => {
+                eprintln!("[dv-controller] skipped re-entrant borrow: {err}");
+            }
+        }
+    });
+}
+
+/// Variant of `with_controller` for UI callbacks that resets the idle memory-trim timer.
+pub(super) fn with_user_controller(f: impl FnOnce(&mut AppController)) {
+    with_controller(|ctrl| {
+        ctrl.touch_user_activity();
+        f(ctrl);
+    });
+}
+
+pub(super) fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "未知內部異常".to_string()
+    }
+}
+
+pub(super) fn resolve_detail_search_inputs(
+    detail: &doujinvault_core::model::BookDetail,
+) -> (String, Vec<String>, String) {
+    let mut title = detail.title.clone();
+    let mut artists: Vec<String> = detail
+        .tags
+        .iter()
+        .filter(|t| matches!(t.namespace, TagNamespace::Artist | TagNamespace::Group))
+        .map(|t| t.name.clone())
+        .collect();
+    let mut lang_badge = detail
+        .tags
+        .iter()
+        .find_map(|t| {
+            (t.namespace == TagNamespace::Language)
+                .then(|| language_tag_to_badge(&t.name))
+                .flatten()
+                .map(ToString::to_string)
+        })
+        .unwrap_or_default();
+
+    let needs_filename_fallback = matches!(
+        detail.metadata_status,
+        MetadataStatus::Tier0 | MetadataStatus::Unmatched
+    ) && !detail.raw_filename.trim().is_empty();
+    if !needs_filename_fallback {
+        return (title, artists, lang_badge);
+    }
+
+    let parsed = parse_doujin_filename(&detail.raw_filename);
+    if !parsed.title.trim().is_empty() {
+        title = parsed.title;
+    }
+    let mut seen: HashSet<String> = artists.iter().map(|a| a.to_ascii_lowercase()).collect();
+    for artist in parsed.artists.into_iter().chain(parsed.group) {
+        if seen.insert(artist.to_ascii_lowercase()) {
+            artists.push(artist);
+        }
+    }
+    if lang_badge.is_empty() && !parsed.language_badge.is_empty() {
+        lang_badge = parsed.language_badge;
+    }
+    (title, artists, lang_badge)
+}
+
+pub(super) struct ReaderSession {
+    pub(super) active_book_id: Option<i64>,
+    pub(super) page_count: usize,
+    pub(super) current_page: usize,
+    pub(super) view_mode: ViewMode,
+    pub(super) zoom: f32,
+    pub(super) pan_x: f32,
+    pub(super) viewport_w: f32,
+    pub(super) viewport_h: f32,
+    pub(super) dpi_scale: f32,
+    pub(super) content_w: f32,
+    pub(super) content_h: f32,
+    pub(super) navigator: ReaderNavigator,
+    pub(super) pending_anchor: ScrollAnchor,
+    pub(super) pending_anchor_applied: bool,
+    pub(super) pending_strip_target: Option<usize>,
+    pub(super) last_programmatic_strip_y: Option<f32>,
+    pub(super) suppress_strip_scroll_events: bool,
+    pub(super) started_at: Instant,
+    pub(super) is_fullscreen: bool,
+    pub(super) last_render_config: ReaderRenderConfig,
+    pub(super) last_saved_progress: Option<(i64, u32)>,
+}
+
+impl ReaderSession {
+    fn new(settings: &AppSettings, initial_dpi: f32) -> Self {
+        let dpi = initial_dpi.clamp(0.5, 4.0);
+        let initial_cfg = ReaderRenderConfig::new(
+            1360.0,
+            860.0,
+            dpi,
+            settings.default_view_mode,
+            1.0,
+            settings.double_page_single_cover,
+            settings.reader_resize_filter,
+            settings.reader_upscale_small_pages,
+            settings.reader_sharpen,
+        );
+        Self {
+            active_book_id: None,
+            page_count: 1,
+            current_page: 0,
+            view_mode: settings.default_view_mode,
+            zoom: 1.0,
+            pan_x: 0.0,
+            viewport_w: 1360.0,
+            viewport_h: 860.0,
+            dpi_scale: dpi,
+            content_w: 1000.0,
+            content_h: 1400.0,
+            navigator: ReaderNavigator::new(settings.edge_sensitivity),
+            pending_anchor: ScrollAnchor::Top,
+            pending_anchor_applied: false,
+            pending_strip_target: None,
+            last_programmatic_strip_y: None,
+            suppress_strip_scroll_events: false,
+            started_at: Instant::now(),
+            is_fullscreen: false,
+            last_render_config: initial_cfg,
+            last_saved_progress: None,
+        }
+    }
+
+    pub(super) fn now_ms(&self) -> u64 {
+        self.started_at.elapsed().as_millis() as u64
+    }
+
+    pub(super) fn metrics(&self) -> ViewportMetrics {
+        ViewportMetrics::new(self.content_h, self.viewport_h)
+    }
+}
+
+pub struct AppController {
+    pub(super) win: Weak<MainWindow>,
+    pub(super) data_dir: PathBuf,
+    pub(super) db_path: PathBuf,
+    pub(super) thumbs_dir: PathBuf,
+    pub(super) db: Database,
+    pub(super) settings: AppSettings,
+    pub(super) translation_dict: Option<Arc<HashMap<(TagNamespace, String), String>>>,
+
+    // View A: Library
+    pub(super) search_text: String,
+    pub(super) scope: LibraryScope,
+    pub(super) sort: SortOrder,
+    pub(super) last_grid_width: i32,
+    pub(super) is_scanning: bool,
+    pub(super) scan_cancel: Option<Arc<AtomicBool>>,
+    pub(super) is_offline_matching: bool,
+    pub(super) thumb_stats_in_flight: bool,
+    pub(super) batch_cancel: Option<Arc<AtomicBool>>,
+    pub(super) thumb_rebuild_cancel: Option<Arc<AtomicBool>>,
+    pub(super) grid_model: Rc<BookGridRowModel>,
+    pub(super) thumb_cache: Arc<Mutex<ThumbCache>>,
+
+    // View D: Taxonomy Directory
+    pub(super) taxonomy_category: TaxonomyCategory,
+    pub(super) taxonomy_sort: TaxonomySort,
+    pub(super) taxonomy_filter: String,
+
+    // View B: Detail
+    pub(super) detail_book_id: Option<i64>,
+    pub(super) detail_file_path: Option<PathBuf>,
+    pub(super) detail_title: String,
+    pub(super) detail_source_url: String,
+    pub(super) detail_prev_book_id: Option<i64>,
+    pub(super) detail_next_book_id: Option<i64>,
+    pub(super) detail_gen: u64,
+    pub(super) detail_thumb_model: Rc<DetailThumbRowModel>,
+    pub(super) detail_thumb_tx: Sender<DetailThumbRequest>,
+    pub(super) pending_candidates: Vec<FetchedMetadata>,
+    pub(super) pending_candidates_book_id: Option<i64>,
+    pub(super) editor_tags: Vec<TagInput>,
+    pub(super) editor_ns: TagNamespace,
+    pub(super) editor_tag_query: String,
+    pub(super) editor_raw_filename: String,
+
+    // View C: Reader
+    pub(super) page_cache: Arc<Mutex<PageCache>>,
+    pub(super) reader_gen: Arc<GenerationCounter>,
+    pub(super) reader_tx: Sender<ReaderCommand>,
+    pub(super) strip_model: Rc<StripPageModel>,
+    pub(super) strip_render_config: Arc<Mutex<ReaderRenderConfig>>,
+    pub(super) reader: ReaderSession,
+
+    // Single-shot timers only (zero periodic polling when idle)
+    pub(super) toast_timer: slint::Timer,
+    pub(super) search_debounce_timer: slint::Timer,
+    pub(super) startup_scan_timer: slint::Timer,
+    pub(super) reader_rerender_timer: slint::Timer,
+    pub(super) strip_scroll_timer: slint::Timer,
+    pub(super) progress_save_timer: slint::Timer,
+    pub(super) idle_trim_timer: slint::Timer,
+    pub(super) caches_trimmed_for_idle: bool,
+}
+
+fn build_strip_requester(
+    reader_tx: Sender<ReaderCommand>,
+    reader_gen: Arc<GenerationCounter>,
+    strip_render_config: Arc<Mutex<ReaderRenderConfig>>,
+) -> impl Fn(usize) + 'static {
+    move |page_idx| {
+        let gen_id = reader_gen.current();
+        let mut cfg = strip_render_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .to_owned();
+        cfg.view_mode = ViewMode::VerticalStrip;
+        let _ = reader_tx.try_send(ReaderCommand::LoadPages {
+            pinned_page: page_idx,
+            plan: vec![page_idx],
+            render_config: cfg,
+            force_solo_page: None,
+            gen_id,
+        });
+    }
+}
+
+pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&data_dir)?;
+    let db_path = data_dir.join("doujinvault.sqlite");
+    let thumbs_dir = data_dir.join("thumbs");
+    std::fs::create_dir_all(&thumbs_dir)?;
+
+    let db = Database::open(&db_path)?;
+    let settings = db.load_settings()?;
+    let translation_dict = (!settings.eh_translation_path.trim().is_empty())
+        .then(|| load_eh_translation_file(&PathBuf::from(&settings.eh_translation_path)).ok())
+        .flatten()
+        .map(Arc::new);
+
+    let thumb_cache = Arc::new(Mutex::new(ThumbCache::new(ThumbCache::DEFAULT_CAPACITY)));
+    let page_cache = Arc::new(Mutex::new(PageCache::new(settings.clamped_cache_bytes())));
+    let reader_gen = Arc::new(GenerationCounter::new());
+
+    let thumb_tx = spawn_thumb_worker(thumbs_dir.clone(), Arc::clone(&thumb_cache), |book_id| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_controller(|ctrl| ctrl.grid_model.on_thumb_ready(book_id));
+        });
+    });
+
+    let detail_thumb_tx = spawn_detail_thumb_worker(|event| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_controller(|ctrl| match event {
+                DetailThumbEvent::CoverReady { book_gen, image } => {
+                    if ctrl.detail_gen == book_gen
+                        && let Some(win) = ctrl.win.upgrade()
+                    {
+                        win.set_detail_cover(decoded_to_slint_image(&image));
+                    }
+                }
+                DetailThumbEvent::PageReady {
+                    book_gen,
+                    page_index,
+                    image,
+                } => {
+                    ctrl.detail_thumb_model
+                        .on_page_thumb_ready(book_gen, page_index, image);
+                }
+            });
+        });
+    });
+
+    let reader_tx =
+        spawn_reader_worker(Arc::clone(&page_cache), Arc::clone(&reader_gen), |event| {
+            let _ = slint::invoke_from_event_loop(move || {
+                with_controller(|ctrl| ctrl.handle_reader_event(event));
+            });
+        });
+
+    let initial_dpi = window.window().scale_factor();
+    let grid_model = BookGridRowModel::new(Arc::clone(&thumb_cache), thumb_tx);
+    grid_model.set_prefer_jp_title(settings.title_display_mode == TitleDisplayMode::PreferJapanese);
+    grid_model.set_decode_width(compute_grid_thumb_decode_width(
+        settings.card_density.target_card_width() as u32,
+        initial_dpi,
+    ));
+    let detail_thumb_model = DetailThumbRowModel::new(detail_thumb_tx.clone());
+    detail_thumb_model.set_decode_width(compute_detail_page_thumb_width(190, initial_dpi));
+    let strip_model = StripPageModel::new(Arc::clone(&page_cache));
+    strip_model.set_active(false);
+    let reader_session = ReaderSession::new(&settings, initial_dpi);
+    let strip_render_config = Arc::new(Mutex::new(reader_session.last_render_config));
+    strip_model.set_requester(build_strip_requester(
+        reader_tx.clone(),
+        Arc::clone(&reader_gen),
+        Arc::clone(&strip_render_config),
+    ));
+
+    window.set_grid_rows(ModelRc::from(grid_model.clone()));
+    window.set_detail_thumb_rows(ModelRc::from(detail_thumb_model.clone()));
+    window.set_reader_strip_pages(ModelRc::from(strip_model.clone()));
+    window.set_reader_dpi_scale(initial_dpi.clamp(0.5, 4.0));
+    window.set_library_card_density(settings.card_density.to_index());
+    window.set_library_cover_fit(settings.cover_fit.to_index());
+    window.set_sort_order(settings.default_sort_order.to_index());
+
+    let initial_sort = settings.default_sort_order;
+    let auto_scan = settings.auto_scan_on_startup;
+    let controller = Rc::new(RefCell::new(AppController {
+        win: window.as_weak(),
+        data_dir,
+        db_path,
+        thumbs_dir,
+        db,
+        settings,
+        translation_dict,
+        search_text: String::new(),
+        scope: LibraryScope::All,
+        sort: initial_sort,
+        last_grid_width: 1120,
+        is_scanning: false,
+        scan_cancel: None,
+        is_offline_matching: false,
+        thumb_stats_in_flight: false,
+        batch_cancel: None,
+        thumb_rebuild_cancel: None,
+        grid_model,
+        thumb_cache,
+        taxonomy_category: TaxonomyCategory::Tags,
+        taxonomy_sort: TaxonomySort::Popular,
+        taxonomy_filter: String::new(),
+        detail_book_id: None,
+        detail_file_path: None,
+        detail_title: String::new(),
+        detail_source_url: String::new(),
+        detail_prev_book_id: None,
+        detail_next_book_id: None,
+        detail_gen: 0,
+        detail_thumb_model,
+        detail_thumb_tx,
+        pending_candidates: Vec::new(),
+        pending_candidates_book_id: None,
+        editor_tags: Vec::new(),
+        editor_ns: TagNamespace::Female,
+        editor_tag_query: String::new(),
+        editor_raw_filename: String::new(),
+        page_cache,
+        reader_gen,
+        reader_tx,
+        strip_model,
+        strip_render_config,
+        reader: reader_session,
+        toast_timer: slint::Timer::default(),
+        search_debounce_timer: slint::Timer::default(),
+        startup_scan_timer: slint::Timer::default(),
+        reader_rerender_timer: slint::Timer::default(),
+        strip_scroll_timer: slint::Timer::default(),
+        progress_save_timer: slint::Timer::default(),
+        idle_trim_timer: slint::Timer::default(),
+        caches_trimmed_for_idle: false,
+    }));
+
+    CONTROLLER.with(|slot| {
+        *slot.borrow_mut() = Some(controller);
+    });
+
+    bindings::bind_callbacks(window);
+    with_controller(|ctrl| {
+        ctrl.apply_grid_layout(ctrl.last_grid_width);
+        ctrl.refresh_sidebar();
+        ctrl.refresh_library();
+        ctrl.sync_settings_to_ui(false);
+        ctrl.restore_last_batch_status();
+        ctrl.touch_user_activity();
+        if auto_scan
+            && ctrl
+                .db
+                .list_library_roots()
+                .map(|r| !r.is_empty())
+                .unwrap_or(false)
+        {
+            ctrl.startup_scan_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(350),
+                || {
+                    with_controller(|c| c.start_background_scan());
+                },
+            );
+        }
+    });
+
+    Ok(())
+}
+
+impl AppController {
+    pub(super) fn show_toast(&self, msg: &str) {
+        let Some(win) = self.win.upgrade() else {
+            return;
+        };
+        win.set_toast_message(msg.into());
+        let win_weak = self.win.clone();
+        self.toast_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(6),
+            move || {
+                if let Some(w) = win_weak.upgrade() {
+                    w.set_toast_message(slint::SharedString::new());
+                }
+            },
+        );
+    }
+
+    pub(super) fn online_cfg(&self) -> OnlineFetchConfig {
+        OnlineFetchConfig::from_settings_with_interval(
+            &self.settings.nhentai_api_key,
+            self.settings.proxy_mode,
+            &self.settings.proxy_url,
+            self.settings.batch_interval_preset,
+        )
+    }
+
+    pub(super) fn window_scale_factor(&self) -> f32 {
+        self.win
+            .upgrade()
+            .map(|w| w.window().scale_factor())
+            .unwrap_or(1.0)
+    }
+
+    pub(super) fn batch_log_path(&self) -> PathBuf {
+        self.db_path
+            .parent()
+            .map(|p| p.join("batch_match.log"))
+            .unwrap_or_else(|| PathBuf::from("batch_match.log"))
+    }
+
+    /// Rearm the single-shot idle trim timer on user interaction (0 Hz once trimmed).
+    pub(super) fn touch_user_activity(&mut self) {
+        self.caches_trimmed_for_idle = false;
+        self.idle_trim_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(IDLE_CACHE_TRIM_SECS),
+            || {
+                with_controller(|ctrl| ctrl.trim_caches_if_idle());
+            },
+        );
+    }
+
+    /// Release rebuildable caches when minimized or idle without active background jobs.
+    pub(super) fn trim_caches_if_idle(&mut self) {
+        if self.caches_trimmed_for_idle {
+            return;
+        }
+        let active_job = self.is_scanning
+            || self.batch_cancel.is_some()
+            || self.thumb_rebuild_cancel.is_some()
+            || self.is_offline_matching;
+        if active_job {
+            self.touch_user_activity();
+            return;
+        }
+
+        let is_minimized = self
+            .win
+            .upgrade()
+            .is_some_and(|w| w.window().is_minimized());
+        let active_view = self.win.upgrade().map(|w| w.get_active_view()).unwrap_or(0);
+
+        // Release cover thumbnail cache whenever minimized or sitting idle outside Library view.
+        if is_minimized || active_view != 0 {
+            self.thumb_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        // Release Detail archive handle & thumbs when minimized or outside Detail view.
+        if is_minimized || active_view != 1 {
+            self.detail_thumb_model.clear();
+            let _ = self.detail_thumb_tx.try_send(DetailThumbRequest::CloseBook);
+        }
+        // Flush any pending reader progress when idle so no progress is lost.
+        self.flush_reader_progress();
+        if is_minimized && self.reader.active_book_id.is_none() {
+            self.page_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        win_platform::trim_process_memory();
+        self.caches_trimmed_for_idle = true;
+    }
+
+    /// Signal cooperative cancellation to all background tasks, flush reader progress,
+    /// and release archive handles before the window closes.
+    pub(super) fn shutdown_gracefully(&mut self) {
+        self.toast_timer.stop();
+        self.search_debounce_timer.stop();
+        self.startup_scan_timer.stop();
+        self.reader_rerender_timer.stop();
+        self.strip_scroll_timer.stop();
+        self.progress_save_timer.stop();
+        self.idle_trim_timer.stop();
+
+        if let Some(cancel) = &self.scan_cancel {
+            cancel.store(true, Ordering::Release);
+        }
+        if let Some(cancel) = &self.batch_cancel {
+            cancel.store(true, Ordering::Release);
+        }
+        if let Some(cancel) = &self.thumb_rebuild_cancel {
+            cancel.store(true, Ordering::Release);
+        }
+
+        self.flush_reader_progress();
+        self.reader_gen.advance();
+        let _ = self.reader_tx.try_send(ReaderCommand::CloseBook);
+        let _ = self.detail_thumb_tx.try_send(DetailThumbRequest::CloseBook);
+
+        self.detail_thumb_model.clear();
+        self.thumb_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.page_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}

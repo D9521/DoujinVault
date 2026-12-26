@@ -1,7 +1,6 @@
 // View C: Native Distraction-Free Reader
-// Implements Fit-Width (default), Fit-Height, Double-Page RTL (auto wide-spread),
-// Vertical Strip, ReaderNavigator wheel+edge-latch scrolling, 2px edge glow,
-// Ctrl+Wheel zoom, left-drag pan, 20% edge click flip, and auto-hiding HUD bar.
+// Implements Fit-Width, Fit-Height, Double-Page RTL, Vertical Strip, wheel+edge-latch scrolling,
+// 2px edge glow, Ctrl+Wheel zoom, left-drag pan, 20% edge click flip, and centered floating HUDs.
 
 import { Tokens, StripPageItem } from "tokens.slint";
 import { ListView, Slider } from "std-widgets.slint";
@@ -11,7 +10,7 @@ export component ReaderView inherits Rectangle {
     in property <string> format-badge: "";
     in property <int> current-page: 0;
     in property <int> total-pages: 1;
-    in property <int> view-mode: 0;        // 0=FitWidth, 1=FitHeight, 2=DoublePageRtl, 3=VerticalStrip
+    in property <int> view-mode: 0;
     in property <float> zoom-factor: 1.0;
     in property <float> scroll-y: 0.0;
     in property <float> pan-x: 0.0;
@@ -22,7 +21,7 @@ export component ReaderView inherits Rectangle {
     in property <float> double-primary-height: 860.0;
     in property <float> double-secondary-width: 600.0;
     in property <float> double-secondary-height: 860.0;
-    in property <int> edge-feedback: 0;    // 0=None, 1=BottomHint, 2=TopHint
+    in property <int> edge-feedback: 0;
 
     in property <image> primary-image;
     in property <image> secondary-image;
@@ -36,9 +35,9 @@ export component ReaderView inherits Rectangle {
     property <bool> did-drag: false;
 
     callback viewport-resized(float, float);
-    callback wheel-scrolled(float, bool, float, float); // (delta_y_px, ctrl_held, vp_w, vp_h)
-    callback drag-delta(float, float, float, float);    // (dx, dy, vp_w, vp_h)
-    callback edge-clicked(bool);                        // true = right edge, false = left edge
+    callback wheel-scrolled(float, bool, float, float);
+    callback drag-delta(float, float, float, float);
+    callback edge-clicked(bool);
     callback key-arrow-left();
     callback key-arrow-right();
     callback key-flip-next();
@@ -49,17 +48,21 @@ export component ReaderView inherits Rectangle {
     callback cycle-view-mode();
     callback toggle-fullscreen();
     callback jump-to-page(int);
-    callback strip-scrolled(float, float);              // (scroll_y_px, content_height_px)
+    callback strip-scrolled(float, float);
     callback exit-reader();
 
     background: Tokens.bg-reader;
     clip: true;
 
     changed width => {
-        root.viewport-resized(self.width / 1px, self.height / 1px);
+        if (root.visible) {
+            root.viewport-resized(self.width / 1px, self.height / 1px);
+        }
     }
     changed height => {
-        root.viewport-resized(self.width / 1px, self.height / 1px);
+        if (root.visible) {
+            root.viewport-resized(self.width / 1px, self.height / 1px);
+        }
     }
     changed current-page => {
         page-slider.value = root.current-page;
@@ -86,100 +89,46 @@ export component ReaderView inherits Rectangle {
         return strip-list.content-height / 1px;
     }
 
+    function step-vertical-scroll(delta: length) {
+        if (root.view-mode == 3) {
+            let max-y = Math.max(0px, strip-list.content-height - strip-list.visible-height);
+            let next-y = Math.min(max-y, Math.max(0px, -strip-list.content-y + delta));
+            strip-list.content-y = -next-y;
+            root.strip-scrolled(next-y / 1px, strip-list.content-height / 1px);
+        } else {
+            root.wheel-scrolled(-delta / 1px, false, root.width / 1px, root.height / 1px);
+        }
+    }
+
     key-scope := FocusScope {
         width: 100%;
         height: 100%;
 
         key-pressed(ev) => {
-            if (ev.text == Key.Escape) {
-                root.exit-reader();
-                return accept;
-            }
-            if (ev.text == Key.RightArrow || ev.text == "d" || ev.text == "D") {
-                root.key-arrow-right();
-                return accept;
-            }
-            if (ev.text == Key.LeftArrow || ev.text == "a" || ev.text == "A") {
-                root.key-arrow-left();
-                return accept;
-            }
-            if (ev.text == Key.DownArrow) {
-                if (root.view-mode == 3) {
-                    let max-y = Math.max(0px, strip-list.content-height - strip-list.visible-height);
-                    let next-y = Math.min(max-y, Math.max(0px, -strip-list.content-y + 140px));
-                    strip-list.content-y = -next-y;
-                    root.strip-scrolled(next-y / 1px, strip-list.content-height / 1px);
-                } else {
-                    root.wheel-scrolled(-140.0, false, root.width / 1px, root.height / 1px);
-                }
-                return accept;
-            }
-            if (ev.text == Key.UpArrow) {
-                if (root.view-mode == 3) {
-                    let next-y = Math.max(0px, -strip-list.content-y - 140px);
-                    strip-list.content-y = -next-y;
-                    root.strip-scrolled(next-y / 1px, strip-list.content-height / 1px);
-                } else {
-                    root.wheel-scrolled(140.0, false, root.width / 1px, root.height / 1px);
-                }
-                return accept;
-            }
-            if (ev.text == Key.PageDown) {
-                root.key-flip-next();
-                return accept;
-            }
-            if (ev.text == Key.PageUp) {
-                root.key-flip-prev();
-                return accept;
-            }
-            if (ev.text == Key.Home) {
-                root.jump-to-page(0);
-                return accept;
-            }
-            if (ev.text == Key.End) {
-                root.jump-to-page(Math.max(0, root.total-pages - 1));
-                return accept;
-            }
+            if (ev.text == Key.Escape) { root.exit-reader(); return accept; }
+            if (ev.text == Key.RightArrow || ev.text == "d" || ev.text == "D") { root.key-arrow-right(); return accept; }
+            if (ev.text == Key.LeftArrow || ev.text == "a" || ev.text == "A") { root.key-arrow-left(); return accept; }
+            if (ev.text == Key.DownArrow) { root.step-vertical-scroll(140px); return accept; }
+            if (ev.text == Key.UpArrow) { root.step-vertical-scroll(-140px); return accept; }
+            if (ev.text == Key.PageDown) { root.key-flip-next(); return accept; }
+            if (ev.text == Key.PageUp) { root.key-flip-prev(); return accept; }
+            if (ev.text == Key.Home) { root.jump-to-page(0); return accept; }
+            if (ev.text == Key.End) { root.jump-to-page(Math.max(0, root.total-pages - 1)); return accept; }
             if (ev.text == " ") {
-                if (ev.modifiers.shift) {
-                    root.key-flip-prev();
-                } else {
-                    root.key-flip-next();
-                }
+                if (ev.modifiers.shift) { root.key-flip-prev(); } else { root.key-flip-next(); }
                 return accept;
             }
-            if (ev.text == "f" || ev.text == "F" || ev.text == Key.F11) {
-                root.toggle-fullscreen();
-                return accept;
-            }
-            if (ev.text == "w" || ev.text == "W") {
-                root.set-view-mode(0);
-                return accept;
-            }
-            if (ev.text == "h" || ev.text == "H") {
-                root.set-view-mode(1);
-                return accept;
-            }
-            if (ev.text == "m" || ev.text == "M") {
-                root.cycle-view-mode();
-                return accept;
-            }
-            if (ev.text == "+" || ev.text == "=") {
-                root.zoom-step(0.15);
-                return accept;
-            }
-            if (ev.text == "-") {
-                root.zoom-step(-0.15);
-                return accept;
-            }
-            if (ev.text == "0") {
-                root.zoom-reset();
-                return accept;
-            }
+            if (ev.text == "f" || ev.text == "F" || ev.text == Key.F11) { root.toggle-fullscreen(); return accept; }
+            if (ev.text == "w" || ev.text == "W") { root.set-view-mode(0); return accept; }
+            if (ev.text == "h" || ev.text == "H") { root.set-view-mode(1); return accept; }
+            if (ev.text == "m" || ev.text == "M") { root.cycle-view-mode(); return accept; }
+            if (ev.text == "+" || ev.text == "=") { root.zoom-step(0.15); return accept; }
+            if (ev.text == "-") { root.zoom-step(-0.15); return accept; }
+            if (ev.text == "0") { root.zoom-reset(); return accept; }
             return reject;
         }
 
-        // ── Mode 3: Vertical Strip Continuous Scrolling ──────────────────────
+        // Mode 3: Vertical Strip Continuous Scrolling
         strip-list := ListView {
             visible: root.view-mode == 3;
             width: 100%;
@@ -205,7 +154,7 @@ export component ReaderView inherits Rectangle {
             }
         }
 
-        // ── Modes 0, 1, 2: Single Page (Fit-Width / Fit-Height) & Double-Page RTL ─
+        // Modes 0, 1, 2: Single Page & Double-Page RTL
         if root.view-mode != 3 : Rectangle {
             width: 100%;
             height: 100%;
@@ -222,7 +171,6 @@ export component ReaderView inherits Rectangle {
                 image-fit: contain;
             }
 
-            // Double-page RTL side-by-side (left = next page, right = current page)
             if root.show-secondary-image : HorizontalLayout {
                 width: parent.width;
                 height: parent.height;
@@ -248,7 +196,6 @@ export component ReaderView inherits Rectangle {
                 }
             }
 
-            // Unified Pointer, Wheel, Pan, Edge-Click & Bottom-HUD Hover Capture
             reader-ta := TouchArea {
                 width: 100%;
                 height: 100%;
@@ -264,7 +211,6 @@ export component ReaderView inherits Rectangle {
                 }
 
                 pointer-event(ev) => {
-                    // Auto-show top & bottom floating HUD when cursor enters top 56px or bottom 76px band
                     root.hud-visible = self.mouse-y >= (root.height - 76px) || self.mouse-y <= 56px;
 
                     if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
@@ -276,7 +222,6 @@ export component ReaderView inherits Rectangle {
                     } else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
                         root.is-dragging = false;
                         if (!root.did-drag) {
-                            // Left 20% / Right 20% quick page flip (center 60% reserved for drag)
                             if (self.mouse-x < root.width * 0.2) {
                                 root.edge-clicked(false);
                             } else if (self.mouse-x > root.width * 0.8) {
@@ -303,7 +248,7 @@ export component ReaderView inherits Rectangle {
         }
     }
 
-    // ── Top 2px Semi-Transparent Edge Latch Glow ─────────────────────────────
+    // Top / Bottom 2px Edge Latch Glow
     if root.edge-feedback == 2 : Rectangle {
         x: 0px;
         y: 0px;
@@ -311,8 +256,6 @@ export component ReaderView inherits Rectangle {
         height: 2px;
         background: #E04868CC;
     }
-
-    // ── Bottom 2px Semi-Transparent Edge Latch Glow ──────────────────────────
     if root.edge-feedback == 1 : Rectangle {
         x: 0px;
         y: parent.height - 2px;
@@ -321,7 +264,7 @@ export component ReaderView inherits Rectangle {
         background: #E04868CC;
     }
 
-    // ── Vertical-Strip Mode Edge Hover Sensors (so HUD is ALWAYS reachable in strip mode!) ──
+    // Vertical-Strip Edge Hover Sensors
     if root.view-mode == 3 : Rectangle {
         x: 0px;
         y: 0px;
@@ -331,14 +274,9 @@ export component ReaderView inherits Rectangle {
         strip-top-ta := TouchArea {
             width: 100%;
             height: 100%;
-            changed has-hover => {
-                if (self.has-hover) {
-                    root.hud-visible = true;
-                }
-            }
+            changed has-hover => { if (self.has-hover) { root.hud-visible = true; } }
         }
     }
-
     if root.view-mode == 3 : Rectangle {
         x: 0px;
         y: parent.height - 36px;
@@ -348,21 +286,17 @@ export component ReaderView inherits Rectangle {
         strip-bot-ta := TouchArea {
             width: 100%;
             height: 100%;
-            changed has-hover => {
-                if (self.has-hover) {
-                    root.hud-visible = true;
-                }
-            }
+            changed has-hover => { if (self.has-hover) { root.hud-visible = true; } }
         }
     }
 
-    // ── Auto-Hiding Top Floating Title & Shortcut HUD ────────────────────────
+    // Auto-Hiding Top Floating Title & Shortcut HUD (50px, symmetric 10px top/bottom + 16px left/right)
     Rectangle {
         visible: root.hud-visible || top-hud-ta.has-hover || hud-ta.has-hover;
         x: 24px;
         y: 12px;
         width: parent.width - 48px;
-        height: 46px;
+        height: 50px;
         border-radius: Tokens.radius-md;
         background: #141419EE;
         border-width: 1px;
@@ -378,56 +312,59 @@ export component ReaderView inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
+        VerticalLayout {
             padding-left: 16px;
-            padding-right: 12px;
-            spacing: 12px;
-
-            Text {
-                text: root.book-title != "" ? root.book-title : "閱讀器";
-                color: Tokens.text-primary;
-                font-family: Tokens.font-family;
-                font-size: Tokens.font-md;
-                font-weight: 700;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-
-            Text {
-                text: "←/→ 翻頁 ｜ 滾輪捲動 ｜ Ctrl+滾輪縮放 ｜ M 切換模式 ｜ F 全螢幕 ｜ Esc 返回";
-                color: Tokens.text-muted;
-                font-family: Tokens.font-family;
-                font-size: Tokens.font-xs;
-                vertical-alignment: center;
-            }
-
-            Rectangle {
-                width: 76px;
+            padding-right: 16px;
+            alignment: center;
+            HorizontalLayout {
                 height: 30px;
-                y: 8px;
-                border-radius: Tokens.radius-sm;
-                background: fs-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                border-width: 1px;
-                border-color: Tokens.border;
+                spacing: 12px;
+
                 Text {
-                    text: "全螢幕 F";
+                    text: root.book-title != "" ? root.book-title : "閱讀器";
                     color: Tokens.text-primary;
                     font-family: Tokens.font-family;
+                    font-size: Tokens.font-md;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                if root.width >= 1100px : Text {
+                    text: "←/→ 翻頁 ｜ 滾輪捲動 ｜ Ctrl+滾輪縮放 ｜ M 切換模式 ｜ F 全螢幕 ｜ Esc 返回";
+                    color: Tokens.text-muted;
+                    font-family: Tokens.font-family;
                     font-size: Tokens.font-xs;
-                    font-weight: 600;
-                    horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                fs-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.toggle-fullscreen(); }
+
+                Rectangle {
+                    width: 76px;
+                    height: 30px;
+                    border-radius: Tokens.radius-sm;
+                    background: fs-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    Text {
+                        text: "全螢幕 F";
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    fs-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-fullscreen(); }
+                    }
                 }
             }
         }
     }
 
-    // ── Auto-Hiding Bottom Floating Progress & Zoom HUD ──────────────────────
+    // Auto-Hiding Bottom Floating Progress & Zoom HUD (54px, symmetric 11px top/bottom + 16px left/right)
     Rectangle {
         visible: root.hud-visible || top-hud-ta.has-hover || hud-ta.has-hover;
         x: 24px;
@@ -449,115 +386,115 @@ export component ReaderView inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 14px;
-            spacing: 10px;
-
-            Rectangle {
-                width: 78px;
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            alignment: center;
+            HorizontalLayout {
                 height: 32px;
-                y: 11px;
-                border-radius: Tokens.radius-sm;
-                background: exit-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                Text {
-                    text: "返回 Esc";
-                    color: Tokens.text-primary;
-                    font-family: Tokens.font-family;
-                    font-size: Tokens.font-sm;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                exit-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.exit-reader(); }
-                }
-            }
+                spacing: 10px;
 
-            Text {
-                text: (root.current-page + 1) + " / " + root.total-pages;
-                color: Tokens.text-primary;
-                font-family: Tokens.font-family;
-                font-size: Tokens.font-md;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-
-            page-slider := Slider {
-                horizontal-stretch: 1;
-                minimum: 0;
-                maximum: Math.max(1, root.total-pages - 1);
-                value: root.current-page;
-                changed(val) => {
-                    let target = Math.round(val);
-                    if (target != root.current-page) {
-                        root.jump-to-page(target);
+                Rectangle {
+                    width: 78px;
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: exit-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    Text {
+                        text: "返回 Esc";
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    exit-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.exit-reader(); }
                     }
                 }
-            }
 
-            // Explicit Zoom Controls (- / 100% / +)
-            HorizontalLayout {
-                y: 11px;
-                height: 32px;
-                spacing: 4px;
-                Rectangle {
-                    width: 28px;
-                    height: 32px;
-                    border-radius: Tokens.radius-sm;
-                    background: zo-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                    Text { text: "-"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                    zo-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(-0.15); } }
-                }
-                Rectangle {
-                    width: 54px;
-                    height: 32px;
-                    border-radius: Tokens.radius-sm;
-                    background: zr-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                    Text { text: Math.round(root.zoom-factor * 100) + "%"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-xs; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                    zr-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-reset(); } }
-                }
-                Rectangle {
-                    width: 28px;
-                    height: 32px;
-                    border-radius: Tokens.radius-sm;
-                    background: zi-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                    Text { text: "+"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                    zi-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(0.15); } }
-                }
-            }
-
-            Text {
-                text: root.format-badge;
-                color: Tokens.text-muted;
-                font-family: Tokens.font-family;
-                font-size: Tokens.font-xs;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-
-            Rectangle {
-                width: 90px;
-                height: 32px;
-                y: 11px;
-                border-radius: Tokens.radius-sm;
-                background: mode-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
                 Text {
-                    text: root.view-mode == 0 ? "適應寬度"
-                        : root.view-mode == 1 ? "適應高度"
-                        : root.view-mode == 2 ? "日漫雙頁"
-                        : "縱向條漫";
-                    color: Tokens.accent;
+                    text: (root.current-page + 1) + " / " + root.total-pages;
+                    color: Tokens.text-primary;
                     font-family: Tokens.font-family;
-                    font-size: Tokens.font-sm;
+                    font-size: Tokens.font-md;
                     font-weight: 700;
-                    horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                mode-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.cycle-view-mode(); }
+
+                page-slider := Slider {
+                    horizontal-stretch: 1;
+                    minimum: 0;
+                    maximum: Math.max(1, root.total-pages - 1);
+                    value: root.current-page;
+                    changed(val) => {
+                        let target = Math.round(val);
+                        if (target != root.current-page) {
+                            root.jump-to-page(target);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 4px;
+                    Rectangle {
+                        width: 28px;
+                        height: 32px;
+                        border-radius: Tokens.radius-sm;
+                        background: zo-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                        Text { text: "-"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        zo-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(-0.15); } }
+                    }
+                    Rectangle {
+                        width: 54px;
+                        height: 32px;
+                        border-radius: Tokens.radius-sm;
+                        background: zr-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                        Text { text: Math.round(root.zoom-factor * 100) + "%"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-xs; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        zr-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-reset(); } }
+                    }
+                    Rectangle {
+                        width: 28px;
+                        height: 32px;
+                        border-radius: Tokens.radius-sm;
+                        background: zi-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                        Text { text: "+"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        zi-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(0.15); } }
+                    }
+                }
+
+                Text {
+                    text: root.format-badge;
+                    color: Tokens.text-muted;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    width: 90px;
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: mode-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    Text {
+                        text: root.view-mode == 0 ? "適應寬度"
+                            : root.view-mode == 1 ? "適應高度"
+                            : root.view-mode == 2 ? "日漫雙頁"
+                            : "縱向條漫";
+                        color: Tokens.accent;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    mode-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.cycle-view-mode(); }
+                    }
                 }
             }
         }

@@ -4,6 +4,8 @@
 use crate::model::{LibraryScope, SortOrder, TagNamespace};
 use rusqlite::types::Value;
 
+const MAX_QUERY_TERMS: usize = 32;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueryTerm {
     Text {
@@ -40,6 +42,9 @@ pub fn parse_terms(input: &str) -> Vec<QueryTerm> {
     let mut terms = Vec::with_capacity(raw_tokens.len());
 
     for raw in raw_tokens {
+        if terms.len() >= MAX_QUERY_TERMS {
+            break;
+        }
         if raw.is_empty() {
             continue;
         }
@@ -117,83 +122,17 @@ pub(crate) fn compile_where(query: &SearchQuery) -> CompiledWhere {
     let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<Value> = Vec::new();
 
-    match query.scope {
-        LibraryScope::All => {}
-        LibraryScope::Collection(col_id) => {
-            clauses.push(
-                "b.id IN (SELECT book_id FROM collection_books WHERE collection_id = ?)"
-                    .to_string(),
-            );
-            params.push(Value::Integer(col_id));
-        }
-        LibraryScope::RecentRead => {
-            clauses.push("b.last_read_at IS NOT NULL".to_string());
-        }
-        LibraryScope::UnmatchedMeta => {
-            clauses.push("b.metadata_status IN ('unmatched', 'tier0')".to_string());
-        }
-        LibraryScope::NotFoundOnNhentai => {
-            clauses.push("b.nh_not_found = 1".to_string());
-        }
-    }
+    compile_scope_clause(query.scope, &mut clauses, &mut params);
 
-    for term in &query.terms {
+    for term in query.terms.iter().take(MAX_QUERY_TERMS) {
         match term {
             QueryTerm::Tag {
                 namespace,
                 value,
                 negated,
-            } => {
-                let op = if *negated { "NOT IN" } else { "IN" };
-                let like = format!("%{}%", escape_like(value));
-                clauses.push(format!(
-                    "b.id {op} (SELECT bt.book_id FROM book_tags bt \
-                     JOIN tags t ON t.id = bt.tag_id \
-                     WHERE t.namespace = ? AND (t.name = ? OR t.name_zh = ? \
-                     OR t.name LIKE ? ESCAPE '\\' OR t.name_zh LIKE ? ESCAPE '\\'))"
-                ));
-                params.push(Value::Text(namespace.as_str().to_string()));
-                params.push(Value::Text(value.clone()));
-                params.push(Value::Text(value.clone()));
-                params.push(Value::Text(like.clone()));
-                params.push(Value::Text(like));
-            }
+            } => compile_tag_term(*namespace, value, *negated, &mut clauses, &mut params),
             QueryTerm::Text { value, negated } => {
-                let char_len = value.chars().count();
-                let like = format!("%{}%", escape_like(&value.to_ascii_lowercase()));
-
-                if char_len >= 3 {
-                    let fts_phrase = format!("\"{}\"", value.replace('"', "\"\""));
-                    let cond = "(b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?) \
-                        OR b.id IN (SELECT bt.book_id FROM book_tags bt \
-                        JOIN tags t ON t.id = bt.tag_id \
-                        WHERE t.name LIKE ? ESCAPE '\\' OR t.name_zh LIKE ? ESCAPE '\\'))";
-                    if *negated {
-                        clauses.push(format!("NOT {cond}"));
-                    } else {
-                        clauses.push(cond.to_string());
-                    }
-                    params.push(Value::Text(fts_phrase));
-                    params.push(Value::Text(like.clone()));
-                    params.push(Value::Text(like));
-                } else {
-                    // Short 1-2 char CJK/ASCII terms cannot use FTS5 trigram -> automatic LIKE fallback
-                    // (SQLite LIKE is natively ASCII case-insensitive; avoiding LOWER() skips 60k allocs)
-                    let cond = "(b.title LIKE ? ESCAPE '\\' \
-                        OR b.title_jp LIKE ? ESCAPE '\\' \
-                        OR b.raw_filename LIKE ? ESCAPE '\\' \
-                        OR b.id IN (SELECT bt.book_id FROM book_tags bt \
-                        JOIN tags t ON t.id = bt.tag_id \
-                        WHERE t.name LIKE ? ESCAPE '\\' OR t.name_zh LIKE ? ESCAPE '\\'))";
-                    if *negated {
-                        clauses.push(format!("NOT {cond}"));
-                    } else {
-                        clauses.push(cond.to_string());
-                    }
-                    for _ in 0..5 {
-                        params.push(Value::Text(like.clone()));
-                    }
-                }
+                compile_text_term(value, *negated, &mut clauses, &mut params);
             }
         }
     }
@@ -205,6 +144,87 @@ pub(crate) fn compile_where(query: &SearchQuery) -> CompiledWhere {
     };
 
     CompiledWhere { sql, params }
+}
+
+fn compile_scope_clause(scope: LibraryScope, clauses: &mut Vec<String>, params: &mut Vec<Value>) {
+    match scope {
+        LibraryScope::All => {}
+        LibraryScope::Collection(col_id) => {
+            clauses.push(
+                "b.id IN (SELECT book_id FROM collection_books WHERE collection_id = ?)"
+                    .to_string(),
+            );
+            params.push(Value::Integer(col_id));
+        }
+        LibraryScope::RecentRead => clauses.push("b.last_read_at IS NOT NULL".to_string()),
+        LibraryScope::UnmatchedMeta => {
+            clauses.push("b.metadata_status IN ('unmatched', 'tier0')".to_string());
+        }
+        LibraryScope::NotFoundOnNhentai => clauses.push("b.nh_not_found = 1".to_string()),
+    }
+}
+
+fn compile_tag_term(
+    namespace: TagNamespace,
+    value: &str,
+    negated: bool,
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+) {
+    let op = if negated { "NOT IN" } else { "IN" };
+    let like = format!("%{}%", escape_like(value));
+    clauses.push(format!(
+        "b.id {op} (SELECT bt.book_id FROM book_tags bt \
+         JOIN tags t ON t.id = bt.tag_id \
+         WHERE t.namespace = ? AND (t.name = ? OR t.name_zh = ? \
+         OR t.name LIKE ? ESCAPE '\\' OR t.name_zh LIKE ? ESCAPE '\\'))"
+    ));
+    params.push(Value::Text(namespace.as_str().to_string()));
+    params.push(Value::Text(value.to_string()));
+    params.push(Value::Text(value.to_string()));
+    params.push(Value::Text(like.clone()));
+    params.push(Value::Text(like));
+}
+
+fn compile_text_term(
+    value: &str,
+    negated: bool,
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+) {
+    let like = format!("%{}%", escape_like(&value.to_ascii_lowercase()));
+    if value.chars().count() >= 3 {
+        let fts_phrase = format!("\"{}\"", value.replace('"', "\"\""));
+        let cond = "(b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?) \
+            OR b.id IN (SELECT bt.book_id FROM book_tags bt \
+            JOIN tags t ON t.id = bt.tag_id \
+            WHERE t.name LIKE ? ESCAPE '\\' OR t.name_zh LIKE ? ESCAPE '\\'))";
+        push_clause(clauses, cond, negated);
+        params.push(Value::Text(fts_phrase));
+        params.push(Value::Text(like.clone()));
+        params.push(Value::Text(like));
+        return;
+    }
+
+    // Short 1-2 char CJK/ASCII terms cannot use FTS5 trigram -> LIKE fallback.
+    let cond = "(b.title LIKE ? ESCAPE '\\' \
+        OR b.title_jp LIKE ? ESCAPE '\\' \
+        OR b.raw_filename LIKE ? ESCAPE '\\' \
+        OR b.id IN (SELECT bt.book_id FROM book_tags bt \
+        JOIN tags t ON t.id = bt.tag_id \
+        WHERE t.name LIKE ? ESCAPE '\\' OR t.name_zh LIKE ? ESCAPE '\\'))";
+    push_clause(clauses, cond, negated);
+    for _ in 0..5 {
+        params.push(Value::Text(like.clone()));
+    }
+}
+
+fn push_clause(clauses: &mut Vec<String>, cond: &str, negated: bool) {
+    if negated {
+        clauses.push(format!("NOT {cond}"));
+    } else {
+        clauses.push(cond.to_string());
+    }
 }
 
 pub(crate) fn compile_order_by(sort: SortOrder) -> &'static str {

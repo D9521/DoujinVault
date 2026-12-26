@@ -6,6 +6,7 @@ import { DetailView } from "detail.slint";
 import { ReaderView } from "reader.slint";
 import { TaxonomyView } from "taxonomy.slint";
 import { SettingsOverlay } from "settings.slint";
+import { ToastBanner } from "components.slint";
 
 export { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem }
 
@@ -585,30 +586,11 @@ export component MainWindow inherits Window {
     }
 
     // Readable Toast Notification Banner (auto-dismisses + click to close)
-    if root.toast-message != "" : Rectangle {
-        x: parent.width - self.width - 20px;
-        y: parent.height - 62px;
+    if root.toast-message != "" : ToastBanner {
         width: Math.min(540px, parent.width - 40px);
-        height: 42px;
-        border-radius: Tokens.radius-md;
-        background: #23232DF5;
-        border-width: 1px;
-        border-color: Tokens.accent;
-        Text {
-            x: 14px;
-            width: parent.width - 28px;
-            height: parent.height;
-            text: root.toast-message;
-            color: Tokens.text-primary;
-            font-family: Tokens.font-family;
-            font-size: Tokens.font-sm;
-            font-weight: 600;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.toast-message = ""; }
-        }
+        x: parent.width - self.width - 20px;
+        y: parent.height - 64px;
+        message: root.toast-message;
+        dismissed => { root.toast-message = ""; }
     }
 }

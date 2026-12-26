@@ -1,0 +1,140 @@
+// Settings Tab 1: 外觀與畫質
+
+import { Tokens } from "../tokens.slint";
+import { OptionPill, SettingRow } from "../components.slint";
+
+export component SettingsTabAppearance inherits VerticalLayout {
+    in-out property <int> card-density: 1;
+    in-out property <int> cover-fit: 0;
+    in-out property <int> default-sort-order: 0;
+    in-out property <int> title-display-mode: 0;
+    in-out property <int> thumb-quality: 1;
+    in property <string> thumb-cache-stats-text: "";
+    in property <bool> is-rebuilding-thumbs: false;
+    in property <string> thumb-rebuild-status-text: "";
+
+    callback toggle-rebuild-thumbs();
+    callback cleanup-orphan-thumbs();
+
+    spacing: 14px;
+
+    Text {
+        text: "外觀與畫質";
+        color: Tokens.accent;
+        font-family: Tokens.font-family;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    SettingRow {
+        label: "書架卡片密度";
+        label-width: 126px;
+        OptionPill { label: "緊湊"; active: root.card-density == 0; clicked => { root.card-density = 0; } }
+        OptionPill { label: "標準"; active: root.card-density == 1; clicked => { root.card-density = 1; } }
+        OptionPill { label: "寬敞"; active: root.card-density == 2; clicked => { root.card-density = 2; } }
+    }
+
+    SettingRow {
+        label: "封面填充方式";
+        label-width: 126px;
+        OptionPill { label: "裁切填滿 (cover)"; active: root.cover-fit == 0; clicked => { root.cover-fit = 0; } }
+        OptionPill { label: "完整顯示 (contain)"; active: root.cover-fit == 1; clicked => { root.cover-fit = 1; } }
+    }
+
+    SettingRow {
+        label: "預設標題顯示";
+        label-width: 126px;
+        OptionPill { label: "標準標題"; active: root.title-display-mode == 0; clicked => { root.title-display-mode = 0; } }
+        OptionPill { label: "優先日文原標題"; active: root.title-display-mode == 1; clicked => { root.title-display-mode = 1; } }
+    }
+
+    SettingRow {
+        label: "預設排序方式";
+        label-width: 126px;
+        OptionPill { label: "最近匯入"; active: root.default-sort-order == 0; clicked => { root.default-sort-order = 0; } }
+        OptionPill { label: "標題"; active: root.default-sort-order == 1; clicked => { root.default-sort-order = 1; } }
+        OptionPill { label: "頁數"; active: root.default-sort-order == 2; clicked => { root.default-sort-order = 2; } }
+        OptionPill { label: "評分"; active: root.default-sort-order == 3; clicked => { root.default-sort-order = 3; } }
+        OptionPill { label: "最近閱讀"; active: root.default-sort-order == 4; clicked => { root.default-sort-order = 4; } }
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    VerticalLayout {
+        spacing: 10px;
+        Text {
+            text: "高清縮圖快取（Lanczos3 + WebP）";
+            color: Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: 14.5px;
+            font-weight: 700;
+        }
+
+        SettingRow {
+            label: "縮圖清晰度檔位";
+            label-width: 126px;
+            OptionPill { label: "省空間 360px"; active: root.thumb-quality == 0; clicked => { root.thumb-quality = 0; } }
+            OptionPill { label: "標準高清 520px"; active: root.thumb-quality == 1; clicked => { root.thumb-quality = 1; } }
+            OptionPill { label: "超清 720px"; active: root.thumb-quality == 2; clicked => { root.thumb-quality = 2; } }
+        }
+
+        Text {
+            text: "檔位說明：省空間（360px / Q80）、標準高清（520px / Q88，預設）、超清（720px / Q92）。變更後需點擊下方「重建縮圖快取」才會套用至既有書目。";
+            color: Tokens.text-muted;
+            font-family: Tokens.font-family;
+            font-size: 12.5px;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-md;
+            border-width: 1px;
+            border-color: Tokens.border;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+
+                Text {
+                    text: root.thumb-cache-stats-text != ""
+                        ? root.thumb-cache-stats-text
+                        : "正在統計縮圖快取空間...";
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    height: 36px;
+                    padding-top: 1px;
+                    padding-bottom: 1px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    OptionPill {
+                        label: root.is-rebuilding-thumbs ? "停止重建縮圖" : "重建縮圖快取";
+                        active: true;
+                        danger: root.is-rebuilding-thumbs;
+                        clicked => { root.toggle-rebuild-thumbs(); }
+                    }
+                    OptionPill {
+                        label: "清理孤立縮圖";
+                        active: false;
+                        clicked => { root.cleanup-orphan-thumbs(); }
+                    }
+                }
+
+                if root.thumb-rebuild-status-text != "" : Text {
+                    text: root.thumb-rebuild-status-text;
+                    color: root.is-rebuilding-thumbs ? Tokens.warn-fg : #4ADE80;
+                    font-family: Tokens.font-family;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

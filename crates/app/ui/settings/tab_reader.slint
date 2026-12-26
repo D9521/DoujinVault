@@ -1,0 +1,124 @@
+// Settings Tab 2: 閱讀器體驗
+
+import { Tokens } from "../tokens.slint";
+import { OptionPill, SettingRow } from "../components.slint";
+
+export component SettingsTabReader inherits VerticalLayout {
+    in-out property <int> default-view-mode: 0;
+    in-out property <int> reading-direction: 0;
+    in-out property <int> edge-sensitivity: 0;
+    in-out property <bool> double-page-single-cover: true;
+    in-out property <int> page-cache-mb: 256;
+    in-out property <int> preload-pages: 2;
+    in-out property <int> reader-resize-filter: 0;
+    in-out property <bool> reader-upscale-small-pages: true;
+    in-out property <int> reader-sharpen: 0;
+    in-out property <int> renderer-backend: 0;
+
+    spacing: 14px;
+
+    Text {
+        text: "閱讀器體驗";
+        color: Tokens.accent;
+        font-family: Tokens.font-family;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    SettingRow {
+        label: "預設檢視模式";
+        OptionPill { label: "適應寬度"; active: root.default-view-mode == 0; clicked => { root.default-view-mode = 0; } }
+        OptionPill { label: "適應高度"; active: root.default-view-mode == 1; clicked => { root.default-view-mode = 1; } }
+        OptionPill { label: "日漫雙頁"; active: root.default-view-mode == 2; clicked => { root.default-view-mode = 2; } }
+        OptionPill { label: "縱向條漫"; active: root.default-view-mode == 3; clicked => { root.default-view-mode = 3; } }
+    }
+
+    SettingRow {
+        label: "預設翻頁方向";
+        OptionPill { label: "右至左 (RTL)"; active: root.reading-direction == 0; clicked => { root.reading-direction = 0; } }
+        OptionPill { label: "左至右 (LTR)"; active: root.reading-direction == 1; clicked => { root.reading-direction = 1; } }
+    }
+
+    SettingRow {
+        label: "觸底翻頁靈敏度";
+        OptionPill { label: "標準 (150ms)"; active: root.edge-sensitivity == 0; clicked => { root.edge-sensitivity = 0; } }
+        OptionPill { label: "靈敏 (90ms)"; active: root.edge-sensitivity == 1; clicked => { root.edge-sensitivity = 1; } }
+        OptionPill { label: "關閉"; active: root.edge-sensitivity == 2; clicked => { root.edge-sensitivity = 2; } }
+    }
+
+    SettingRow {
+        label: "雙頁首頁獨立";
+        OptionPill { label: "開啟（封面單獨顯示）"; active: root.double-page-single-cover; clicked => { root.double-page-single-cover = true; } }
+        OptionPill { label: "關閉（首頁成對）"; active: !root.double-page-single-cover; clicked => { root.double-page-single-cover = false; } }
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    SettingRow {
+        label: "記憶體快取上限";
+        OptionPill { label: "128 MB"; active: root.page-cache-mb == 128; clicked => { root.page-cache-mb = 128; } }
+        OptionPill { label: "256 MB"; active: root.page-cache-mb == 256; clicked => { root.page-cache-mb = 256; } }
+        OptionPill { label: "512 MB"; active: root.page-cache-mb == 512; clicked => { root.page-cache-mb = 512; } }
+        OptionPill { label: "1024 MB"; active: root.page-cache-mb == 1024; clicked => { root.page-cache-mb = 1024; } }
+    }
+
+    SettingRow {
+        label: "往後預載頁數";
+        OptionPill { label: "1 頁"; active: root.preload-pages == 1; clicked => { root.preload-pages = 1; } }
+        OptionPill { label: "2 頁 (預設)"; active: root.preload-pages == 2; clicked => { root.preload-pages = 2; } }
+        OptionPill { label: "3 頁"; active: root.preload-pages == 3; clicked => { root.preload-pages = 3; } }
+        OptionPill { label: "4 頁"; active: root.preload-pages == 4; clicked => { root.preload-pages = 4; } }
+    }
+
+    Text {
+        text: "說明：翻頁時會在背景預先解碼往後 N 頁與前一頁；退出閱讀器時會自動清空頁面快取並釋放記憶體。";
+        color: Tokens.text-muted;
+        font-family: Tokens.font-family;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    Text {
+        text: "畫面渲染與抗鋸齒畫質（1:1 實體像素）";
+        color: Tokens.text-primary;
+        font-family: Tokens.font-family;
+        font-size: 14.5px;
+        font-weight: 700;
+    }
+
+    SettingRow {
+        label: "縮放濾鏡演算法";
+        OptionPill { label: "Lanczos3 銳利"; active: root.reader-resize-filter == 0; clicked => { root.reader-resize-filter = 0; } }
+        OptionPill { label: "Mitchell 抗網點"; active: root.reader-resize-filter == 1; clicked => { root.reader-resize-filter = 1; } }
+        OptionPill { label: "CatmullRom 均衡"; active: root.reader-resize-filter == 2; clicked => { root.reader-resize-filter = 2; } }
+    }
+
+    SettingRow {
+        label: "低解析度高清放大";
+        OptionPill { label: "開啟（SIMD 升頻至 1:1）"; active: root.reader-upscale-small-pages; clicked => { root.reader-upscale-small-pages = true; } }
+        OptionPill { label: "關閉（保持原尺寸）"; active: !root.reader-upscale-small-pages; clicked => { root.reader-upscale-small-pages = false; } }
+    }
+
+    SettingRow {
+        label: "漫畫線條銳化";
+        OptionPill { label: "關閉"; active: root.reader-sharpen == 0; clicked => { root.reader-sharpen = 0; } }
+        OptionPill { label: "輕度"; active: root.reader-sharpen == 1; clicked => { root.reader-sharpen = 1; } }
+        OptionPill { label: "中度"; active: root.reader-sharpen == 2; clicked => { root.reader-sharpen = 2; } }
+    }
+
+    SettingRow {
+        label: "渲染引擎後端";
+        OptionPill { label: "軟體省記憶體"; active: root.renderer-backend == 0; clicked => { root.renderer-backend = 0; } }
+        OptionPill { label: "GPU 硬體加速（重啟生效）"; active: root.renderer-backend == 1; clicked => { root.renderer-backend = 1; } }
+    }
+
+    Text {
+        text: "畫質說明：閱讀器依視窗尺寸與 DPI 直接以 1:1 實體像素渲染，消除二次縮放鋸齒。Lanczos3 適合彩頁與清晰線稿；Mitchell 可抑制黑白網點摩爾紋；CatmullRom 均衡自然。切換渲染引擎後端將於下次重啟程式後生效，其餘項目立即生效。";
+        color: Tokens.text-muted;
+        font-family: Tokens.font-family;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+}

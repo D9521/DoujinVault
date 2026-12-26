@@ -1,0 +1,204 @@
+// Settings Tab 0: 書庫與掃描
+
+import { Tokens, LibraryRootItem } from "../tokens.slint";
+import { FolderIcon } from "../icons.slint";
+import { OptionPill, SettingRow } from "../components.slint";
+
+export component SettingsTabLibrary inherits VerticalLayout {
+    in property <[LibraryRootItem]> library-roots;
+    in property <int> zip-book-count: 0;
+    in property <bool> show-zip-confirm: false;
+    in property <bool> is-scanning: false;
+    in-out property <bool> auto-scan-on-startup: false;
+    in property <string> data-dir-path: "";
+    in property <bool> has-batch-log: false;
+
+    callback add-library-root();
+    callback remove-library-root(int);
+    callback trigger-scan();
+    callback request-zip-rename();
+    callback confirm-zip-rename();
+    callback cancel-zip-rename();
+    callback open-data-dir();
+    callback open-batch-log();
+
+    spacing: 14px;
+
+    Text {
+        text: "書庫與掃描";
+        color: Tokens.accent;
+        font-family: Tokens.font-family;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    Rectangle {
+        background: Tokens.bg-input;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.border;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            if root.library-roots.length == 0 : Text {
+                text: "尚未加入書庫資料夾，點擊下方「+ 新增資料夾」開始。";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+            }
+            for item in root.library-roots : Rectangle {
+                height: 36px;
+                border-radius: Tokens.radius-sm;
+                background: Tokens.bg-surface;
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            FolderIcon {}
+                        }
+                        Text {
+                            text: item.path;
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            font-weight: 500;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 54px;
+                            height: 24px;
+                            border-radius: Tokens.radius-sm;
+                            background: rm-ta.has-hover ? #4A2028 : transparent;
+                            Text {
+                                text: "移除";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            rm-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.remove-library-root(item.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        height: 36px;
+        padding-top: 1px;
+        padding-bottom: 1px;
+        spacing: 10px;
+        alignment: start;
+
+        OptionPill { label: "+ 新增資料夾"; active: false; clicked => { root.add-library-root(); } }
+        OptionPill { label: root.is-scanning ? "掃描中..." : "立即掃描"; active: true; clicked => { root.trigger-scan(); } }
+        OptionPill { label: ".zip 批量更名為 .cbz"; active: false; clicked => { root.request-zip-rename(); } }
+    }
+
+    // Confirmation Banner: 54px height gives symmetric 10px top/bottom + 16px left/right padding
+    if root.show-zip-confirm : Rectangle {
+        height: 54px;
+        background: #2E1B22;
+        border-radius: Tokens.radius-sm;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            alignment: center;
+            HorizontalLayout {
+                height: 34px;
+                spacing: 10px;
+                Text {
+                    text: "偵測到 " + root.zip-book-count + " 個 .zip 檔案，確認原子更名為 .cbz？";
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                OptionPill { label: "確認更名"; active: true; clicked => { root.confirm-zip-rename(); } }
+                OptionPill { label: "取消"; active: false; clicked => { root.cancel-zip-rename(); } }
+            }
+        }
+    }
+
+    SettingRow {
+        label: "啟動時自動掃描";
+        OptionPill {
+            label: "關閉";
+            active: !root.auto-scan-on-startup;
+            clicked => { root.auto-scan-on-startup = false; }
+        }
+        OptionPill {
+            label: "開啟（啟動後增量掃描）";
+            active: root.auto-scan-on-startup;
+            clicked => { root.auto-scan-on-startup = true; }
+        }
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "資料目錄與診斷日誌";
+            color: Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 700;
+        }
+        Rectangle {
+            height: 36px;
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: Tokens.border;
+            TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text: root.data-dir-path;
+                read-only: true;
+                color: Tokens.text-secondary;
+                selection-background-color: Tokens.accent;
+                selection-foreground-color: #FFFFFF;
+                font-family: Tokens.font-family;
+                font-size: 12.5px;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            height: 36px;
+            padding-top: 1px;
+            padding-bottom: 1px;
+            spacing: 10px;
+            alignment: start;
+            OptionPill {
+                label: "開啟資料目錄";
+                active: false;
+                clicked => { root.open-data-dir(); }
+            }
+            OptionPill {
+                label: root.has-batch-log ? "開啟 batch_match.log" : "開啟 batch_match.log（尚無日誌）";
+                active: false;
+                clicked => { root.open-batch-log(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,206 @@
+// Fixed-height Top Bar for View B (56px, strictly vertically centered, responsive at 960px+).
+
+import { Tokens } from "../tokens.slint";
+import { CopyIcon, ExternalLinkIcon } from "../icons.slint";
+import { BackButton } from "../components.slint";
+
+export component DetailTopBar inherits Rectangle {
+    in property <string> title: "";
+    in property <string> source-url: "";
+    in property <bool> has-prev-book: false;
+    in property <bool> has-next-book: false;
+
+    callback go-back();
+    callback open-manual-editor();
+    callback copy-title();
+    callback open-source-url();
+    callback navigate-prev-book();
+    callback navigate-next-book();
+
+    height: 56px;
+    background: Tokens.bg-sidebar;
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+
+        HorizontalLayout {
+            height: 36px;
+            spacing: 10px;
+            alignment: start;
+
+            BackButton {
+                clicked => { root.go-back(); }
+            }
+
+            Text {
+                text: root.title;
+                color: Tokens.text-secondary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-md;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            // Edit Metadata & Tags
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: edit-top-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: "編輯資訊／標籤";
+                            color: Tokens.accent;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    edit-top-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-manual-editor(); }
+                    }
+                }
+            }
+
+            // Copy Title
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: cpy-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    VerticalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        alignment: center;
+                        HorizontalLayout {
+                            height: 16px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                CopyIcon {}
+                            }
+                            Text {
+                                text: "複製標題";
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    cpy-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.copy-title(); }
+                    }
+                }
+            }
+
+            // Open Source URL
+            if root.source-url != "" : VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 32px;
+                    border-radius: Tokens.radius-sm;
+                    background: ext-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    VerticalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        alignment: center;
+                        HorizontalLayout {
+                            height: 16px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                ExternalLinkIcon {}
+                            }
+                            Text {
+                                text: "來源網頁";
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    ext-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-source-url(); }
+                    }
+                }
+            }
+
+            // Prev / Next Book
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 4px;
+                    Rectangle {
+                        width: 72px;
+                        height: 32px;
+                        border-radius: Tokens.radius-sm;
+                        background: !root.has-prev-book ? Tokens.bg-input : (prev-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        opacity: root.has-prev-book ? 1.0 : 0.45;
+                        Text {
+                            text: "‹ 上一本";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        prev-ta := TouchArea {
+                            enabled: root.has-prev-book;
+                            mouse-cursor: root.has-prev-book ? pointer : default;
+                            clicked => { root.navigate-prev-book(); }
+                        }
+                    }
+                    Rectangle {
+                        width: 72px;
+                        height: 32px;
+                        border-radius: Tokens.radius-sm;
+                        background: !root.has-next-book ? Tokens.bg-input : (next-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        opacity: root.has-next-book ? 1.0 : 0.45;
+                        Text {
+                            text: "下一本 ›";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        next-ta := TouchArea {
+                            enabled: root.has-next-book;
+                            mouse-cursor: root.has-next-book ? pointer : default;
+                            clicked => { root.navigate-next-book(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
