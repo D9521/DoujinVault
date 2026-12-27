@@ -232,13 +232,12 @@ impl Model for StripPageModel {
             });
         };
 
-        let aspect = extract_aspect_from_key(&key).unwrap_or_else(|| {
-            if img.width > 0 {
-                img.height as f32 / img.width as f32
-            } else {
-                DEFAULT_STRIP_ASPECT_RATIO
-            }
-        });
+        let fallback_aspect = if img.width > 0 {
+            img.height as f32 / img.width as f32
+        } else {
+            DEFAULT_STRIP_ASPECT_RATIO
+        };
+        let aspect = extract_aspect_from_key(&key).unwrap_or(fallback_aspect);
         if let Some(slot) = self.aspect_ratios.borrow_mut().get_mut(row) {
             *slot = aspect;
         }
