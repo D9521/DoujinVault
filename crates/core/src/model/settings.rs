@@ -13,11 +13,13 @@ use std::fmt;
 pub struct AppSettings {
     // Tab 1: Library & Scan
     pub auto_scan_on_startup: bool,
+    pub watch_library_folders: bool,
 
     // Tab 2: Appearance & Thumbnail Quality
     pub card_density: CardDensity,
     pub cover_fit: CoverFit,
     pub default_sort_order: SortOrder,
+    pub default_sort_asc: bool,
     pub title_display_mode: TitleDisplayMode,
     pub thumb_quality: ThumbQualityPreset,
 
@@ -32,6 +34,9 @@ pub struct AppSettings {
     pub reader_upscale_small_pages: bool,
     pub reader_sharpen: ReaderSharpenLevel,
     pub renderer_backend: RendererBackend,
+    pub reader_show_corner_page: bool,
+    pub reader_strip_width_px: u32,
+    pub reader_slideshow_secs: u32,
 
     // Tab 4: Metadata & Network
     pub offline_db_path: String,
@@ -41,15 +46,23 @@ pub struct AppSettings {
     pub proxy_url: String,
     pub batch_interval_preset: BatchIntervalPreset,
     pub auto_fallback_ehentai: bool,
+
+    // Optional LAN Web / OPDS Streaming (#18, disabled by default)
+    pub lan_server_enabled: bool,
+    pub lan_server_port: u16,
+    pub lan_server_bind_lan: bool,
+    pub lan_server_token: String,
 }
 
 impl fmt::Debug for AppSettings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AppSettings")
             .field("auto_scan_on_startup", &self.auto_scan_on_startup)
+            .field("watch_library_folders", &self.watch_library_folders)
             .field("card_density", &self.card_density)
             .field("cover_fit", &self.cover_fit)
             .field("default_sort_order", &self.default_sort_order)
+            .field("default_sort_asc", &self.default_sort_asc)
             .field("title_display_mode", &self.title_display_mode)
             .field("thumb_quality", &self.thumb_quality)
             .field("default_view_mode", &self.default_view_mode)
@@ -65,6 +78,9 @@ impl fmt::Debug for AppSettings {
             )
             .field("reader_sharpen", &self.reader_sharpen)
             .field("renderer_backend", &self.renderer_backend)
+            .field("reader_show_corner_page", &self.reader_show_corner_page)
+            .field("reader_strip_width_px", &self.reader_strip_width_px)
+            .field("reader_slideshow_secs", &self.reader_slideshow_secs)
             .field("offline_db_path", &self.offline_db_path)
             .field("eh_translation_path", &self.eh_translation_path)
             .field(
@@ -79,6 +95,17 @@ impl fmt::Debug for AppSettings {
             .field("proxy_url", &redact_proxy_url(&self.proxy_url))
             .field("batch_interval_preset", &self.batch_interval_preset)
             .field("auto_fallback_ehentai", &self.auto_fallback_ehentai)
+            .field("lan_server_enabled", &self.lan_server_enabled)
+            .field("lan_server_port", &self.lan_server_port)
+            .field("lan_server_bind_lan", &self.lan_server_bind_lan)
+            .field(
+                "lan_server_token",
+                &if self.lan_server_token.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                },
+            )
             .finish()
     }
 }
@@ -87,10 +114,12 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             auto_scan_on_startup: false,
+            watch_library_folders: false,
             card_density: CardDensity::Standard,
             cover_fit: CoverFit::Cover,
             default_sort_order: SortOrder::ImportedDesc,
-            title_display_mode: TitleDisplayMode::Standard,
+            default_sort_asc: false,
+            title_display_mode: TitleDisplayMode::OriginalFilename,
             thumb_quality: ThumbQualityPreset::StandardHd,
             default_view_mode: ViewMode::FitWidth,
             reading_direction: ReadingDirection::Rtl,
@@ -102,6 +131,9 @@ impl Default for AppSettings {
             reader_upscale_small_pages: true,
             reader_sharpen: ReaderSharpenLevel::Off,
             renderer_backend: RendererBackend::Software,
+            reader_show_corner_page: true,
+            reader_strip_width_px: 1100,
+            reader_slideshow_secs: 5,
             offline_db_path: String::new(),
             eh_translation_path: String::new(),
             nhentai_api_key: String::new(),
@@ -109,6 +141,10 @@ impl Default for AppSettings {
             proxy_url: String::new(),
             batch_interval_preset: BatchIntervalPreset::Standard,
             auto_fallback_ehentai: true,
+            lan_server_enabled: false,
+            lan_server_port: 8787,
+            lan_server_bind_lan: false,
+            lan_server_token: String::new(),
         }
     }
 }
@@ -126,5 +162,21 @@ impl AppSettings {
 
     pub fn clamped_preload_pages(&self) -> usize {
         usize::from(self.preload_pages.clamp(1, 4))
+    }
+
+    pub fn clamped_strip_width_px(&self) -> u32 {
+        self.reader_strip_width_px.clamp(600, 2400)
+    }
+
+    pub fn clamped_slideshow_secs(&self) -> u32 {
+        self.reader_slideshow_secs.clamp(2, 60)
+    }
+
+    pub fn clamped_lan_port(&self) -> u16 {
+        if self.lan_server_port < 1024 {
+            8787
+        } else {
+            self.lan_server_port
+        }
     }
 }

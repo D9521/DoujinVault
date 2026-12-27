@@ -1,0 +1,240 @@
+// Duplicate Book Detector & Safe Library Record Cleanup Modal (#14).
+
+import { Tokens, DuplicateGroupItem } from "tokens.slint";
+import { CloseButton, OptionPill } from "components.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export component DuplicatesDialogOverlay inherits Rectangle {
+    in property <[DuplicateGroupItem]> groups;
+    in property <int> total-duplicate-books: 0;
+
+    callback close-dialog();
+    callback open-book(int);
+    callback open-folder(int);
+    callback remove-record(int);
+    callback refresh-scan();
+
+    background: #000000B0;
+
+    TouchArea {
+        clicked => { root.close-dialog(); }
+    }
+
+    Rectangle {
+        width: Math.min(820px, parent.width - 44px);
+        height: Math.min(640px, parent.height - 40px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-lg;
+        border-width: 1px;
+        border-color: Tokens.border;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            // Fixed-height Header (54px strictly centered)
+            Rectangle {
+                height: 54px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 10px;
+                        Text {
+                            text: "重複本子檢測";
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: 17px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.groups.length == 0
+                                ? "未發現重複作品"
+                                : ("共 " + root.groups.length + " 組疑似重複（" + root.total-duplicate-books + " 本）");
+                            color: Tokens.text-muted;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        CloseButton { clicked => { root.close-dialog(); } }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            if root.groups.length == 0 : Rectangle {
+                vertical-stretch: 1;
+                Text {
+                    text: "書庫很乾淨！目前沒有封面 SHA-1 相同或標題完全重複的作品。";
+                    color: Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-md;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.groups.length > 0 : ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    alignment: start;
+
+                    Text {
+                        text: "說明：點「開啟資料夾」可比對實體檔案；「移除紀錄」僅從書庫資料庫移除索引，絕不刪除磁碟原檔。";
+                        color: Tokens.text-muted;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-xs;
+                        wrap: word-wrap;
+                    }
+
+                    for grp in root.groups : Rectangle {
+                        background: Tokens.bg-input;
+                        border-radius: Tokens.radius-md;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+
+                            Text {
+                                text: grp.reason-label;
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                font-weight: 700;
+                            }
+
+                            for b in grp.books : Rectangle {
+                                height: 54px;
+                                border-radius: Tokens.radius-sm;
+                                background: Tokens.bg-surface;
+                                border-width: 1px;
+                                border-color: Tokens.border;
+
+                                VerticalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        height: 38px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text {
+                                                text: "[" + b.format-badge + " · " + b.page-count + "P] " + b.title;
+                                                color: Tokens.text-primary;
+                                                font-family: Tokens.font-family;
+                                                font-size: Tokens.font-sm;
+                                                font-weight: 600;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: b.file-path;
+                                                color: Tokens.text-muted;
+                                                font-family: Tokens.font-family;
+                                                font-size: 11px;
+                                                overflow: elide;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                height: 26px;
+                                                spacing: 6px;
+                                                Rectangle {
+                                                    height: 26px;
+                                                    border-radius: 4px;
+                                                    background: v-ta.has-hover ? Tokens.bg-hover : Tokens.bg-input;
+                                                    border-width: 1px;
+                                                    border-color: Tokens.border;
+                                                    HorizontalLayout {
+                                                        padding-left: 8px;
+                                                        padding-right: 8px;
+                                                        Text { text: "詳情"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                                                    }
+                                                    v-ta := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            root.close-dialog();
+                                                            root.open-book(b.id);
+                                                        }
+                                                    }
+                                                }
+                                                Rectangle {
+                                                    height: 26px;
+                                                    border-radius: 4px;
+                                                    background: f-ta.has-hover ? Tokens.bg-hover : Tokens.bg-input;
+                                                    border-width: 1px;
+                                                    border-color: Tokens.border;
+                                                    HorizontalLayout {
+                                                        padding-left: 8px;
+                                                        padding-right: 8px;
+                                                        Text { text: "資料夾"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                                                    }
+                                                    f-ta := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.open-folder(b.id); }
+                                                    }
+                                                }
+                                                Rectangle {
+                                                    height: 26px;
+                                                    border-radius: 4px;
+                                                    background: d-ta.has-hover ? #4A2028 : Tokens.bg-input;
+                                                    border-width: 1px;
+                                                    border-color: Tokens.accent;
+                                                    HorizontalLayout {
+                                                        padding-left: 8px;
+                                                        padding-right: 8px;
+                                                        Text { text: "移除紀錄"; color: Tokens.accent; font-family: Tokens.font-family; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
+                                                    }
+                                                    d-ta := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.remove-record(b.id); }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            // Fixed-height Footer (58px strictly centered)
+            Rectangle {
+                height: 58px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 34px;
+                        alignment: space-between;
+                        OptionPill { label: "重新檢測"; active: false; clicked => { root.refresh-scan(); } }
+                        OptionPill { label: "關閉"; active: true; clicked => { root.close-dialog(); } }
+                    }
+                }
+            }
+        }
+    }
+}

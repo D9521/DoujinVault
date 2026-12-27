@@ -30,6 +30,8 @@ pub struct ReaderRenderConfig {
     /// Zoom factor encoded in milli-units (e.g. `1.0` -> `1000`).
     pub zoom_milli: u32,
     pub double_page_single_cover: bool,
+    pub double_page_offset: u8,
+    pub strip_width_px: u32,
     pub filter: ReaderResizeFilter,
     pub upscale_small_pages: bool,
     pub sharpen: ReaderSharpenLevel,
@@ -71,10 +73,22 @@ impl ReaderRenderConfig {
             view_mode,
             zoom_milli: (zoom.clamp(0.25, 4.0) * 1000.0).round() as u32,
             double_page_single_cover,
+            double_page_offset: 0,
+            strip_width_px: VERTICAL_STRIP_MAX_WIDTH_PX as u32,
             filter,
             upscale_small_pages,
             sharpen,
         }
+    }
+
+    pub fn with_double_page_offset(mut self, offset: u8) -> Self {
+        self.double_page_offset = u8::from(offset != 0);
+        self
+    }
+
+    pub fn with_strip_width_px(mut self, width_px: u32) -> Self {
+        self.strip_width_px = width_px.clamp(600, 2400);
+        self
     }
 
     pub fn dpi_scale(self) -> f32 {
@@ -108,6 +122,8 @@ impl ReaderRenderConfig {
         );
         mix(&mut h, u64::from(self.zoom_milli));
         mix(&mut h, u64::from(self.double_page_single_cover));
+        mix(&mut h, u64::from(self.double_page_offset));
+        mix(&mut h, u64::from(self.strip_width_px));
         mix(&mut h, self.filter.to_index() as u64);
         mix(&mut h, u64::from(self.upscale_small_pages));
         mix(&mut h, self.sharpen.to_index() as u64);
@@ -132,8 +148,8 @@ impl ReaderRenderConfig {
             ViewMode::DoublePageRtl if is_double_spread => {
                 let slot_w = ((vp_w - DOUBLE_PAGE_GUTTER_PX) * 0.5).max(160.0);
                 (
-                    ((slot_w * dpi).round() as u32).clamp(160, READER_MAX_RENDER_EDGE),
-                    ((vp_h * dpi).round() as u32).clamp(240, READER_MAX_RENDER_EDGE),
+                    ((slot_w * z * dpi).round() as u32).clamp(160, READER_MAX_RENDER_EDGE),
+                    ((vp_h * z * dpi).round() as u32).clamp(240, READER_MAX_RENDER_EDGE),
                 )
             }
             ViewMode::DoublePageRtl => (
@@ -141,7 +157,7 @@ impl ReaderRenderConfig {
                 ((vp_h * z * dpi).round() as u32).clamp(240, READER_MAX_RENDER_EDGE),
             ),
             ViewMode::VerticalStrip => (
-                ((vp_w.min(VERTICAL_STRIP_MAX_WIDTH_PX) * dpi).round() as u32)
+                ((vp_w.min(self.strip_width_px.clamp(600, 2400) as f32) * z * dpi).round() as u32)
                     .clamp(320, READER_MAX_RENDER_EDGE),
                 0,
             ),
@@ -197,6 +213,32 @@ pub fn compute_reader_page_layout(
     zoom: f32,
     is_double_spread: bool,
 ) -> ReaderPageLayout {
+    compute_reader_page_layout_with_strip_width(
+        src_w,
+        src_h,
+        viewport_logical_w,
+        viewport_logical_h,
+        dpi_scale,
+        view_mode,
+        zoom,
+        is_double_spread,
+        VERTICAL_STRIP_MAX_WIDTH_PX as u32,
+    )
+}
+
+/// Variant accepting a custom max logical width (`strip_width_px`) for `ViewMode::VerticalStrip` (`#7`).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_reader_page_layout_with_strip_width(
+    src_w: u32,
+    src_h: u32,
+    viewport_logical_w: f32,
+    viewport_logical_h: f32,
+    dpi_scale: f32,
+    view_mode: ViewMode,
+    zoom: f32,
+    is_double_spread: bool,
+    strip_width_px: u32,
+) -> ReaderPageLayout {
     let vp_w = viewport_logical_w.max(320.0);
     let vp_h = viewport_logical_h.max(240.0);
     let dpi = dpi_scale.clamp(0.5, 4.0);
@@ -215,14 +257,16 @@ pub fn compute_reader_page_layout(
         }
         ViewMode::DoublePageRtl if is_double_spread => {
             let slot_w = ((vp_w - DOUBLE_PAGE_GUTTER_PX) * 0.5).max(160.0);
-            fit_in_box(slot_w, vp_h, aspect)
+            let (bw, bh) = fit_in_box(slot_w, vp_h, aspect);
+            (bw * z, bh * z)
         }
         ViewMode::DoublePageRtl => {
             let (bw, bh) = fit_in_box(vp_w, vp_h, aspect);
             (bw * z, bh * z)
         }
         ViewMode::VerticalStrip => {
-            let w = vp_w.min(VERTICAL_STRIP_MAX_WIDTH_PX);
+            let max_w = (strip_width_px.clamp(600, 2400) as f32).min(vp_w);
+            let w = (max_w * z).min(vp_w * 2.5);
             (w, w * aspect)
         }
     };

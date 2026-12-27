@@ -1,10 +1,15 @@
 //! SQLite persistence layer (WAL, FTS5 trigram, reverse covering tag index).
 
+mod batch_write;
 mod benchmark;
+mod bookmarks;
 mod books;
 mod books_write;
 mod collections;
+mod duplicates;
+mod migrations;
 pub mod query;
+mod search_saved;
 mod settings;
 mod tags;
 
@@ -50,6 +55,7 @@ pub struct FileFingerprint {
 pub struct BookThumbRow {
     pub id: i64,
     pub file_path: String,
+    pub cover_page_index: u32,
     pub cover_sha1: String,
     pub thumb_rel_path: String,
 }
@@ -84,7 +90,7 @@ impl Database {
         Self::init_connection(conn)
     }
 
-    fn init_connection(conn: Connection) -> Result<Self, DbError> {
+    fn init_connection(mut conn: Connection) -> Result<Self, DbError> {
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA journal_mode = WAL;
@@ -94,7 +100,7 @@ impl Database {
              PRAGMA temp_store = MEMORY;",
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
-        ensure_nh_not_found_column(&conn)?;
+        migrations::run_migrations(&mut conn)?;
 
         let db = Self { conn };
         db.ensure_default_favorites_collection()?;
@@ -130,21 +136,6 @@ impl Database {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
-}
-
-fn ensure_nh_not_found_column(conn: &Connection) -> Result<(), DbError> {
-    let mut stmt = conn.prepare("PRAGMA table_info(books)")?;
-    let has_col = stmt
-        .query_map([], |r| r.get::<_, String>(1))?
-        .filter_map(Result::ok)
-        .any(|col| col == "nh_not_found");
-    if !has_col {
-        conn.execute(
-            "ALTER TABLE books ADD COLUMN nh_not_found INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-    }
-    Ok(())
 }
 
 pub(super) fn clamp_sql_limit(limit: usize) -> i64 {

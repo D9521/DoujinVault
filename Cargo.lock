@@ -909,11 +909,12 @@ dependencies = [
 
 [[package]]
 name = "doujinvault"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
  "doujinvault-core",
+ "doujinvault-server",
  "slint",
  "slint-build",
  "windows",
@@ -921,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "doujinvault-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "crossbeam-channel",
  "fast_image_resize",
@@ -939,6 +940,16 @@ dependencies = [
  "walkdir",
  "webp",
  "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "doujinvault-server"
+version = "1.1.0"
+dependencies = [
+ "doujinvault-core",
+ "image",
+ "tempfile",
  "zip",
 ]
 
@@ -4115,6 +4126,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

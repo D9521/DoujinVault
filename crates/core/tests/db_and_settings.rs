@@ -210,7 +210,10 @@ fn new_settings_persist_and_backward_compat_with_legacy_db() {
     assert_eq!(loaded_legacy.card_density, CardDensity::Standard);
     assert_eq!(loaded_legacy.cover_fit, CoverFit::Cover);
     assert_eq!(loaded_legacy.default_sort_order, SortOrder::ImportedDesc);
-    assert_eq!(loaded_legacy.title_display_mode, TitleDisplayMode::Standard);
+    assert_eq!(
+        loaded_legacy.title_display_mode,
+        TitleDisplayMode::OriginalFilename
+    );
     assert_eq!(loaded_legacy.thumb_quality, ThumbQualityPreset::StandardHd);
     assert_eq!(loaded_legacy.edge_sensitivity, EdgeSensitivity::Standard);
     assert!(loaded_legacy.double_page_single_cover);
@@ -236,9 +239,11 @@ fn new_settings_persist_and_backward_compat_with_legacy_db() {
     let mut db = Database::open_in_memory().unwrap();
     let custom = AppSettings {
         auto_scan_on_startup: true,
+        watch_library_folders: true,
         card_density: CardDensity::Spacious,
         cover_fit: CoverFit::Contain,
         default_sort_order: SortOrder::RatingDesc,
+        default_sort_asc: true,
         title_display_mode: TitleDisplayMode::PreferJapanese,
         thumb_quality: ThumbQualityPreset::UltraHd,
         default_view_mode: ViewMode::DoublePageRtl,
@@ -251,6 +256,9 @@ fn new_settings_persist_and_backward_compat_with_legacy_db() {
         reader_upscale_small_pages: false,
         reader_sharpen: ReaderSharpenLevel::Medium,
         renderer_backend: RendererBackend::Gpu,
+        reader_show_corner_page: false,
+        reader_strip_width_px: 1350,
+        reader_slideshow_secs: 8,
         offline_db_path: r"D:\meta\api_dump.sqlite".to_string(),
         eh_translation_path: r"D:\meta\db.text.json".to_string(),
         nhentai_api_key: "nh_live_test_key".to_string(),
@@ -258,6 +266,10 @@ fn new_settings_persist_and_backward_compat_with_legacy_db() {
         proxy_url: String::new(),
         batch_interval_preset: BatchIntervalPreset::Conservative,
         auto_fallback_ehentai: false,
+        lan_server_enabled: true,
+        lan_server_port: 9090,
+        lan_server_bind_lan: true,
+        lan_server_token: "test_secret_token_42".to_string(),
     };
     db.save_settings(&custom).unwrap();
     let roundtrip = db.load_settings().unwrap();

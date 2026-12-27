@@ -10,6 +10,7 @@ export component SettingsTabLibrary inherits VerticalLayout {
     in property <bool> show-zip-confirm: false;
     in property <bool> is-scanning: false;
     in-out property <bool> auto-scan-on-startup: false;
+    in-out property <bool> watch-library-folders: false;
     in property <string> data-dir-path: "";
     in property <bool> has-batch-log: false;
 
@@ -19,6 +20,7 @@ export component SettingsTabLibrary inherits VerticalLayout {
     callback request-zip-rename();
     callback confirm-zip-rename();
     callback cancel-zip-rename();
+    callback open-duplicates-dialog();
     callback open-data-dir();
     callback open-batch-log();
 
@@ -104,8 +106,9 @@ export component SettingsTabLibrary inherits VerticalLayout {
         alignment: start;
 
         OptionPill { label: "+ 新增資料夾"; active: false; clicked => { root.add-library-root(); } }
-        OptionPill { label: root.is-scanning ? "掃描中..." : "立即掃描"; active: true; clicked => { root.trigger-scan(); } }
-        OptionPill { label: ".zip 批量更名為 .cbz"; active: false; clicked => { root.request-zip-rename(); } }
+        OptionPill { label: root.is-scanning ? "掃描中..." : "立即掃描 (F5)"; active: true; clicked => { root.trigger-scan(); } }
+        OptionPill { label: "檢測重複本子"; active: false; clicked => { root.open-duplicates-dialog(); } }
+        OptionPill { label: ".zip 轉 .cbz"; active: false; clicked => { root.request-zip-rename(); } }
     }
 
     // Confirmation Banner: 54px height gives symmetric 10px top/bottom + 16px left/right padding
@@ -149,6 +152,20 @@ export component SettingsTabLibrary inherits VerticalLayout {
             label: "開啟（啟動後增量掃描）";
             active: root.auto-scan-on-startup;
             clicked => { root.auto-scan-on-startup = true; }
+        }
+    }
+
+    SettingRow {
+        label: "監聽資料夾變動";
+        OptionPill {
+            label: "關閉";
+            active: !root.watch-library-folders;
+            clicked => { root.watch-library-folders = false; }
+        }
+        OptionPill {
+            label: "開啟（自動增量掃描，零輪詢）";
+            active: root.watch-library-folders;
+            clicked => { root.watch-library-folders = true; }
         }
     }
 

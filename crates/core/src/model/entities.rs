@@ -1,6 +1,8 @@
 //! Core library entities: books, tags, collections, roots, stats, and custom sources.
 
-use super::{BookFormat, MetadataStatus, TagNamespace};
+use super::{
+    BookFormat, MetadataStatus, ReadingDirection, TagNamespace, TitleDisplayMode, ViewMode,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -68,9 +70,26 @@ impl Tag {
     }
 }
 
+/// Strip only known manga archive extensions (`.cbz`/`.zip`/`.cbr`/`.rar`/`.epub`/`.pdf`)
+/// while preserving the rest of the original filename verbatim (including dots in titles).
+pub fn display_filename_stem<'a>(raw_filename: &'a str, fallback_title: &'a str) -> &'a str {
+    let trimmed = raw_filename.trim();
+    if trimmed.is_empty() {
+        return fallback_title;
+    }
+    if let Some((stem, ext)) = trimmed.rsplit_once('.')
+        && !stem.is_empty()
+        && BookFormat::from_extension(ext).is_some()
+    {
+        return stem;
+    }
+    trimmed
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookSummary {
     pub id: i64,
+    pub raw_filename: String,
     pub title: String,
     pub title_jp: String,
     pub file_format: BookFormat,
@@ -80,6 +99,18 @@ pub struct BookSummary {
     pub rating: u8,
     pub last_read_page: u32,
     pub is_favorited: bool,
+}
+
+impl BookSummary {
+    pub fn display_title(&self, mode: TitleDisplayMode) -> &str {
+        match mode {
+            TitleDisplayMode::OriginalFilename => {
+                display_filename_stem(&self.raw_filename, &self.title)
+            }
+            TitleDisplayMode::PreferJapanese if !self.title_jp.trim().is_empty() => &self.title_jp,
+            TitleDisplayMode::Standard | TitleDisplayMode::PreferJapanese => &self.title,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +123,7 @@ pub struct BookDetail {
     pub title: String,
     pub title_jp: String,
     pub page_count: u32,
+    pub cover_page_index: u32,
     pub cover_sha1: String,
     pub thumb_rel_path: String,
     pub language_badge: String,
@@ -104,6 +136,36 @@ pub struct BookDetail {
     pub imported_at: i64,
     pub tags: Vec<Tag>,
     pub collection_ids: Vec<i64>,
+}
+
+impl BookDetail {
+    pub fn display_title(&self, mode: TitleDisplayMode) -> &str {
+        match mode {
+            TitleDisplayMode::OriginalFilename => {
+                display_filename_stem(&self.raw_filename, &self.title)
+            }
+            TitleDisplayMode::PreferJapanese if !self.title_jp.trim().is_empty() => &self.title_jp,
+            TitleDisplayMode::Standard | TitleDisplayMode::PreferJapanese => &self.title,
+        }
+    }
+
+    /// Resolve `(primary_title, secondary_title)` for detail views.
+    /// In `OriginalFilename` mode, display only the exact original filename stem as the primary
+    /// heading without showing an invented or renamed English title alongside it.
+    pub fn display_titles(&self, mode: TitleDisplayMode) -> (String, String) {
+        match mode {
+            TitleDisplayMode::OriginalFilename => (
+                display_filename_stem(&self.raw_filename, &self.title).to_string(),
+                String::new(),
+            ),
+            TitleDisplayMode::PreferJapanese if !self.title_jp.trim().is_empty() => {
+                (self.title_jp.clone(), self.title.clone())
+            }
+            TitleDisplayMode::Standard | TitleDisplayMode::PreferJapanese => {
+                (self.title.clone(), self.title_jp.clone())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,4 +189,67 @@ pub struct LibraryStats {
     pub not_found_books: i64,
     pub recent_books: i64,
     pub total_tags: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BookReaderPrefs {
+    pub view_mode: Option<ViewMode>,
+    pub reading_direction: Option<ReadingDirection>,
+    pub double_page_offset: u8,
+    pub double_page_single_cover: Option<bool>,
+    pub strip_width_px: Option<u32>,
+}
+
+impl BookReaderPrefs {
+    pub fn is_empty(&self) -> bool {
+        self.view_mode.is_none()
+            && self.reading_direction.is_none()
+            && self.double_page_offset == 0
+            && self.double_page_single_cover.is_none()
+            && self.strip_width_px.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookBookmark {
+    pub book_id: i64,
+    pub page_index: u32,
+    pub note: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuplicateReason {
+    ExactCoverSha1,
+    SimilarTitle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateGroup {
+    pub reason: DuplicateReason,
+    pub key: String,
+    pub books: Vec<BookSummary>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHistoryEntry {
+    pub query: String,
+    pub used_at: i64,
+    pub use_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmartCollection {
+    pub id: i64,
+    pub name: String,
+    pub query_text: String,
 }

@@ -62,9 +62,26 @@ export struct BookCardData {
     format-badge: string,
     language-badge: string,
     page-count: int,
+    last-read-page: int,
     rating: int,
     progress-ratio: float,
     is-favorited: bool,
+    selected: bool,
+    cover: image,
+}
+
+export struct FilterChipItem {
+    token-index: int,
+    raw-token: string,
+    label: string,
+    negated: bool,
+}
+
+export struct RelatedBookItem {
+    id: int,
+    title: string,
+    format-badge: string,
+    page-count: int,
     cover: image,
 }
 
@@ -169,4 +186,34 @@ export struct StripPageItem {
     page-index: int,
     img: image,
     aspect-ratio: float,
+}
+
+export struct BookmarkItem {
+    page-index: int,
+    page-label: string,
+    note: string,
+}
+
+export struct DuplicateBookItem {
+    id: int,
+    title: string,
+    format-badge: string,
+    page-count: int,
+    file-path: string,
+}
+
+export struct DuplicateGroupItem {
+    reason-label: string,
+    books: [DuplicateBookItem],
+}
+
+export struct SearchHistoryItem {
+    query: string,
+    use-count: int,
+}
+
+export struct SmartCollectionItem {
+    id: int,
+    name: string,
+    query-text: string,
 }

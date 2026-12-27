@@ -8,6 +8,7 @@ export component SettingsTabReader inherits VerticalLayout {
     in-out property <int> reading-direction: 0;
     in-out property <int> edge-sensitivity: 0;
     in-out property <bool> double-page-single-cover: true;
+    in-out property <int> reader-slideshow-secs: 5;
     in-out property <int> page-cache-mb: 256;
     in-out property <int> preload-pages: 2;
     in-out property <int> reader-resize-filter: 0;
@@ -50,6 +51,14 @@ export component SettingsTabReader inherits VerticalLayout {
         label: "雙頁首頁獨立";
         OptionPill { label: "開啟（封面單獨顯示）"; active: root.double-page-single-cover; clicked => { root.double-page-single-cover = true; } }
         OptionPill { label: "關閉（首頁成對）"; active: !root.double-page-single-cover; clicked => { root.double-page-single-cover = false; } }
+    }
+
+    SettingRow {
+        label: "自動翻頁間隔";
+        OptionPill { label: "3 秒"; active: root.reader-slideshow-secs == 3; clicked => { root.reader-slideshow-secs = 3; } }
+        OptionPill { label: "5 秒 (預設)"; active: root.reader-slideshow-secs == 5; clicked => { root.reader-slideshow-secs = 5; } }
+        OptionPill { label: "8 秒"; active: root.reader-slideshow-secs == 8; clicked => { root.reader-slideshow-secs = 8; } }
+        OptionPill { label: "15 秒"; active: root.reader-slideshow-secs == 15; clicked => { root.reader-slideshow-secs = 15; } }
     }
 
     Rectangle { height: 1px; background: Tokens.border; }

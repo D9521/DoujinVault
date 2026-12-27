@@ -127,7 +127,11 @@ impl AppController {
                 let warn_note = if rep.warnings.is_empty() {
                     String::new()
                 } else {
-                    format!("，略過 {} 項警告", rep.warnings.len())
+                    self.write_scan_warnings_log(&rep.warnings);
+                    format!(
+                        "，略過 {} 項警告（詳見 scan_warnings.log）",
+                        rep.warnings.len()
+                    )
                 };
                 let msg = format!(
                     "掃描完成：新增/更新 {} 本、未變更 {} 本、移除 {} 本{warn_note}",
@@ -199,6 +203,26 @@ impl AppController {
         };
 
         self.start_batch_match_job(mode, targets);
+    }
+
+    /// Run smart multi-source batch match strictly on a specific list of book IDs (`#4`, `#15`).
+    pub(super) fn start_targeted_batch_match(&mut self, book_ids: &[i64], label: &str) {
+        if self.batch_cancel.is_some() {
+            self.show_toast("已有批量補全任務正在執行中");
+            return;
+        }
+        let targets = match self.db.list_books_for_batch_match_by_ids(book_ids) {
+            Ok(list) if !list.is_empty() => list,
+            Ok(_) => {
+                self.show_toast(&format!("{label} 沒有可補全的作品"));
+                return;
+            }
+            Err(e) => {
+                self.show_toast(&format!("讀取{label}失敗：{e}"));
+                return;
+            }
+        };
+        self.start_batch_match_job(BatchMode::SmartMultiSource, targets);
     }
 
     fn start_batch_match_job(&mut self, mode: BatchMode, targets: Vec<UnmatchedBookRow>) {
@@ -390,6 +414,30 @@ impl AppController {
         if let Some(win) = self.win.upgrade() {
             let text = win.get_batch_match_text().to_string();
             self.copy_text_with_toast(&text, "執行結果");
+        }
+    }
+
+    fn write_scan_warnings_log(&self, warnings: &[String]) {
+        const MAX_LINES: usize = 1000;
+        const MAX_BYTES: usize = 256 * 1024;
+
+        let path = self.data_dir.join("scan_warnings.log");
+        let mut out = String::new();
+        for line in warnings.iter().take(MAX_LINES) {
+            if out.len().saturating_add(line.len()).saturating_add(2) > MAX_BYTES {
+                break;
+            }
+            out.push_str(line);
+            out.push_str("\r\n");
+        }
+        if warnings.len() > MAX_LINES {
+            out.push_str(&format!(
+                "... 其餘 {} 項警告已省略 ...\r\n",
+                warnings.len() - MAX_LINES
+            ));
+        }
+        if let Err(err) = std::fs::write(&path, out) {
+            eprintln!("[dv-scan] write scan_warnings.log failed: {err}");
         }
     }
 }

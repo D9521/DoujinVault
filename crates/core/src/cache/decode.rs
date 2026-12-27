@@ -2,7 +2,7 @@
 
 use super::layout::{
     DEFAULT_THUMB_WIDTH, READER_MAX_RENDER_EDGE, ReaderRenderConfig, cap_render_dims_for_budget,
-    compute_reader_page_layout,
+    compute_reader_page_layout_with_strip_width,
 };
 use super::lru::{DecodedImage, PageRenderKey};
 use super::sharpen::apply_manga_sharpen_rgba;
@@ -119,7 +119,7 @@ pub fn decode_and_render_page(
     max_page_bytes: usize,
 ) -> Result<(DecodedImage, PageRenderKey), CacheError> {
     let raw = decode_raw_rgba(payload)?;
-    let layout = compute_reader_page_layout(
+    let layout = compute_reader_page_layout_with_strip_width(
         raw.width,
         raw.height,
         config.viewport_w as f32,
@@ -128,6 +128,7 @@ pub fn decode_and_render_page(
         config.view_mode,
         config.zoom(),
         is_double_spread,
+        config.strip_width_px,
     );
     let rendered = render_page_from_raw(
         &raw,

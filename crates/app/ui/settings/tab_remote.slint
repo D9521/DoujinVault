@@ -1,0 +1,248 @@
+// Settings Tab 4: 區網遠端閱讀（Web / OPDS，預設關閉，強制密碼驗證）
+
+import { Tokens } from "../tokens.slint";
+import { OptionPill, SettingRow } from "../components.slint";
+
+export component SettingsTabRemote inherits VerticalLayout {
+    in-out property <bool> lan-server-enabled: false;
+    in-out property <bool> lan-server-bind-lan: false;
+    in-out property <string> lan-server-port: "8787";
+    in-out property <string> lan-server-token: "";
+    in property <bool> lan-server-running: false;
+    in property <string> lan-server-web-url: "";
+    in property <string> lan-server-opds-url: "";
+    in property <string> lan-server-status-text: "";
+
+    callback generate-lan-token();
+    callback copy-lan-text(string, string);
+    callback open-lan-web-url();
+
+    spacing: 14px;
+
+    Text {
+        text: "區網遠端閱讀（Web / OPDS 1.2）";
+        color: Tokens.accent;
+        font-family: Tokens.font-family;
+        font-size: 16px;
+        font-weight: 700;
+    }
+
+    Text {
+        text: "開啟後可用手機、平板或其他電腦的瀏覽器與 OPDS 閱讀器（如 Panels、Mihon、KOReader）連線閱讀本地書庫。服務完全唯讀、預設關閉，且強制要求存取密碼。";
+        color: Tokens.text-secondary;
+        font-family: Tokens.font-family;
+        font-size: Tokens.font-sm;
+        wrap: word-wrap;
+    }
+
+    // Live Status Card
+    Rectangle {
+        height: root.lan-server-running ? 116px : 52px;
+        border-radius: Tokens.radius-md;
+        background: root.lan-server-running ? #162B22 : Tokens.bg-input;
+        border-width: 1px;
+        border-color: root.lan-server-running ? #2E6B4F : Tokens.border;
+
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 8px;
+            alignment: center;
+
+            HorizontalLayout {
+                height: 24px;
+                spacing: 8px;
+                Rectangle {
+                    width: 62px;
+                    height: 22px;
+                    border-radius: 4px;
+                    background: root.lan-server-running ? #1E4D36 : Tokens.bg-surface;
+                    Text {
+                        text: root.lan-server-running ? "執行中" : "已停用";
+                        color: root.lan-server-running ? #6EE7B7 : Tokens.text-muted;
+                        font-family: Tokens.font-family;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: root.lan-server-status-text != ""
+                        ? root.lan-server-status-text
+                        : "尚未啟動（切換下方開關並點擊「儲存並套用」即可啟動）";
+                    color: root.lan-server-running ? #D8F5E5 : Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            if root.lan-server-running && root.lan-server-web-url != "" : HorizontalLayout {
+                height: 28px;
+                spacing: 8px;
+                Text {
+                    text: "Web: " + root.lan-server-web-url;
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                OptionPill {
+                    label: "複製網址";
+                    clicked => { root.copy-lan-text(root.lan-server-web-url, "Web 閱讀網址"); }
+                }
+                OptionPill {
+                    label: "瀏覽器開啟";
+                    active: true;
+                    clicked => { root.open-lan-web-url(); }
+                }
+            }
+
+            if root.lan-server-running && root.lan-server-opds-url != "" : HorizontalLayout {
+                height: 28px;
+                spacing: 8px;
+                Text {
+                    text: "OPDS: " + root.lan-server-opds-url;
+                    color: Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                OptionPill {
+                    label: "複製 OPDS";
+                    clicked => { root.copy-lan-text(root.lan-server-opds-url, "OPDS 目錄網址"); }
+                }
+            }
+        }
+    }
+
+    SettingRow {
+        label: "區網閱讀服務";
+        OptionPill { label: "關閉（預設）"; active: !root.lan-server-enabled; clicked => { root.lan-server-enabled = false; } }
+        OptionPill { label: "開啟服務"; active: root.lan-server-enabled; clicked => { root.lan-server-enabled = true; } }
+    }
+
+    SettingRow {
+        label: "監聽網路範圍";
+        OptionPill { label: "僅本機 (127.0.0.1)"; active: !root.lan-server-bind-lan; clicked => { root.lan-server-bind-lan = false; } }
+        OptionPill { label: "區域網路 (0.0.0.0)"; active: root.lan-server-bind-lan; clicked => { root.lan-server-bind-lan = true; } }
+    }
+
+    // Port Row
+    HorizontalLayout {
+        height: 36px;
+        spacing: 12px;
+        Text {
+            width: 130px;
+            text: "監聽埠號 (Port)";
+            color: Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 120px;
+            height: 34px;
+            border-radius: Tokens.radius-sm;
+            background: Tokens.bg-input;
+            border-width: 1px;
+            border-color: port-in.has-focus ? Tokens.accent : Tokens.border;
+            port-in := TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text <=> root.lan-server-port;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: "範圍 1024 ~ 65535（預設 8787）";
+            color: Tokens.text-muted;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    // Access Token Row
+    HorizontalLayout {
+        height: 36px;
+        spacing: 10px;
+        Text {
+            width: 130px;
+            text: "存取密碼 (Token)";
+            color: Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 34px;
+            border-radius: Tokens.radius-sm;
+            background: Tokens.bg-input;
+            border-width: 1px;
+            border-color: tok-in.has-focus ? Tokens.accent : Tokens.border;
+            tok-in := TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text <=> root.lan-server-token;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                vertical-alignment: center;
+            }
+            if root.lan-server-token == "" : Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text: "留空將於開啟時自動產生 24 碼隨機強密碼";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            OptionPill {
+                label: "隨機產生";
+                clicked => { root.generate-lan-token(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            OptionPill {
+                label: "複製密碼";
+                clicked => { root.copy-lan-text(root.lan-server-token, "區網存取密碼"); }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    Text {
+        text: "安全與連線提示：\n• 網頁端：開啟 Web 網址後輸入存取密碼即可登入，支援單頁點擊翻頁與條漫模式。\n• OPDS 客戶端：新增 OPDS 目錄網址並於 Basic 驗證密碼欄（或使用者名稱欄）填入相同存取密碼。\n• 建議僅在受信任的家用 Wi-Fi 內開啟「區域網路 (0.0.0.0)」，關閉程式時服務將立即釋放通訊埠。";
+        color: Tokens.text-muted;
+        font-family: Tokens.font-family;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}

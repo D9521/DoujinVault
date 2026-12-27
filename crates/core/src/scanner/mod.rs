@@ -7,9 +7,11 @@ mod thumbs;
 pub use rename::{RenameZipReport, batch_rename_zip_to_cbz};
 pub use thumbs::{
     CleanupThumbsReport, RebuildThumbsProgress, RebuildThumbsReport, ThumbCacheStats,
-    cleanup_orphan_thumbnails, compute_thumb_cache_stats, rebuild_thumbnails,
+    cleanup_orphan_thumbnails, compute_thumb_cache_stats, rebuild_thumbnails, set_book_cover_page,
 };
 
+use crate::archive::folder::collect_direct_image_files;
+use crate::archive::natural_sort::{is_valid_archive_image_entry, natural_cmp};
 use crate::archive::open_book;
 use crate::db::{Database, FileFingerprint, NewBookRecord};
 use crate::error::{ArchiveError, CoreError};
@@ -23,9 +25,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 use thumbs::{compute_cover_sha1, write_webp_thumbnail};
-use walkdir::WalkDir;
 
 const UPSERT_BATCH_SIZE: usize = 50;
+const MAX_SCAN_DIR_DEPTH: usize = 32;
 
 #[derive(Debug, Clone)]
 pub struct ScanProgress {
@@ -45,9 +47,11 @@ pub struct ScanReport {
     pub warnings: Vec<String>,
 }
 
-/// Resolve persistent data directory:
+/// Resolve persistent data directory across Windows, macOS, and Linux (`#18`):
 /// - Portable mode: `<exe_dir>/data` if `<exe_dir>/portable` or `<exe_dir>/data` exists
-/// - Standard Windows mode: `%LOCALAPPDATA%\DoujinVault`
+/// - Windows: `%LOCALAPPDATA%\DoujinVault`
+/// - macOS: `~/Library/Application Support/DoujinVault`
+/// - Linux/Unix: `$XDG_DATA_HOME/DoujinVault` or `~/.local/share/DoujinVault`
 pub fn resolve_data_dir() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
@@ -61,6 +65,29 @@ pub fn resolve_data_dir() -> PathBuf {
 
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         return PathBuf::from(local_app_data).join("DoujinVault");
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("DoujinVault");
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+            && !xdg.is_empty()
+        {
+            return PathBuf::from(xdg).join("DoujinVault");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("DoujinVault");
+        }
     }
 
     PathBuf::from("data")
@@ -119,7 +146,7 @@ pub fn scan_library_roots_with_quality(
         let cmp_key = path_compare_key(&path_str);
         seen_keys.insert(cmp_key.clone());
 
-        let Some((file_size, mtime_secs)) = read_file_stat(path, &mut report) else {
+        let Some((file_size, mtime_secs)) = read_book_stat(path, *fmt, &mut report) else {
             continue;
         };
 
@@ -175,6 +202,66 @@ pub fn scan_library_roots_with_quality(
     Ok(report)
 }
 
+/// Scan and upsert explicitly dropped files or folders (`#1` drag-and-drop import).
+/// Returns `(report, first_imported_book_id)`.
+pub fn scan_dropped_paths(
+    db: &mut Database,
+    paths: &[PathBuf],
+    thumbs_dir: &Path,
+    thumb_preset: ThumbQualityPreset,
+    translation_dict: Option<&HashMap<(TagNamespace, String), String>>,
+) -> Result<(ScanReport, Option<i64>), CoreError> {
+    std::fs::create_dir_all(thumbs_dir)?;
+    let mut discovered: Vec<(PathBuf, BookFormat)> = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            discover_in_dir(path, 0, &mut discovered, None);
+        } else if path.is_file()
+            && let Some(fmt) = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(BookFormat::from_extension)
+        {
+            discovered.push((path.clone(), fmt));
+        }
+    }
+
+    let mut report = ScanReport {
+        total_discovered: discovered.len(),
+        ..Default::default()
+    };
+    let mut first_id = None;
+    for (path, fmt) in &discovered {
+        let Some((file_size, mtime_secs)) = read_book_stat(path, *fmt, &mut report) else {
+            continue;
+        };
+        match process_single_book(
+            path,
+            *fmt,
+            file_size,
+            mtime_secs,
+            thumbs_dir,
+            thumb_preset,
+            translation_dict,
+        ) {
+            Ok(rec) => {
+                let id = db.upsert_book(&rec)?;
+                if first_id.is_none() {
+                    first_id = Some(id);
+                }
+                report.added_or_updated += 1;
+            }
+            Err(ArchiveError::PdfiumNotAvailable { .. }) => {
+                report
+                    .warnings
+                    .push(format!("略過 PDF（缺少 pdfium.dll）: {}", path.display()));
+            }
+            Err(e) => report.warnings.push(format!("{}: {e}", path.display())),
+        }
+    }
+    Ok((report, first_id))
+}
+
 fn discover_candidate_files(
     roots: &[PathBuf],
     cancel: Option<&Arc<AtomicBool>>,
@@ -189,19 +276,110 @@ fn discover_candidate_files(
             continue;
         }
         valid_roots.push(root.clone());
-        for entry in WalkDir::new(root).follow_links(false).into_iter().flatten() {
-            if is_cancelled(cancel) {
-                break;
+        discover_in_dir(root, 0, &mut discovered, cancel);
+    }
+    (discovered, valid_roots)
+}
+
+/// Recursively discover archive files and loose image-folder books (`BookFormat::Dir`).
+/// If a directory directly contains supported image files, it is treated as a single folder book
+/// and is not descended further for nested books.
+fn discover_in_dir(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(PathBuf, BookFormat)>,
+    cancel: Option<&Arc<AtomicBool>>,
+) {
+    if depth > MAX_SCAN_DIR_DEPTH || is_cancelled(cancel) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+
+    let mut has_direct_images = false;
+    let mut archives: Vec<(PathBuf, BookFormat)> = Vec::new();
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+
+    for entry in entries.flatten() {
+        if is_cancelled(cancel) {
+            return;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.eq_ignore_ascii_case("__MACOSX") {
+            continue;
+        }
+
+        let path = entry.path();
+        if ft.is_file() {
+            if is_valid_archive_image_entry(&name) {
+                has_direct_images = true;
+            } else if let Some(fmt) = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(BookFormat::from_extension)
+            {
+                archives.push((path, fmt));
             }
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            if let Some(fmt) = BookFormat::from_path(entry.path()) {
-                discovered.push((entry.into_path(), fmt));
+        } else if ft.is_dir() {
+            subdirs.push(path);
+        }
+    }
+
+    if has_direct_images {
+        out.push((dir.to_path_buf(), BookFormat::Dir));
+        return;
+    }
+
+    archives.sort_by(|(a, _), (b, _)| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+    subdirs.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+
+    out.extend(archives);
+    for sub in subdirs {
+        discover_in_dir(&sub, depth + 1, out, cancel);
+    }
+}
+
+fn read_book_stat(path: &Path, fmt: BookFormat, report: &mut ScanReport) -> Option<(u64, i64)> {
+    if fmt != BookFormat::Dir {
+        return read_file_stat(path, report);
+    }
+    let dir_mtime = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let images = match collect_direct_image_files(path) {
+        Ok(list) => list,
+        Err(e) => {
+            report.warnings.push(format!("{}: {e}", path.display()));
+            return None;
+        }
+    };
+    let mut total_size: u64 = 0;
+    let mut max_mtime = dir_mtime;
+    for img_path in images {
+        if let Ok(meta) = std::fs::metadata(&img_path) {
+            total_size = total_size.saturating_add(meta.len());
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if mtime > max_mtime {
+                max_mtime = mtime;
             }
         }
     }
-    (discovered, valid_roots)
+    Some((total_size, max_mtime))
 }
 
 fn read_file_stat(path: &Path, report: &mut ScanReport) -> Option<(u64, i64)> {
@@ -228,14 +406,15 @@ fn prune_missing_books(
     fingerprints: &HashMap<String, FileFingerprint>,
     seen_keys: &HashSet<String>,
 ) -> Result<usize, CoreError> {
-    let root_prefixes: Vec<String> = valid_roots
+    let root_keys: Vec<(String, String)> = valid_roots
         .iter()
         .map(|r| {
-            let mut s = path_compare_key(&normalize_path_str(r));
-            if !s.ends_with('\\') && !s.ends_with('/') {
-                s.push(std::path::MAIN_SEPARATOR);
+            let exact = path_compare_key(&normalize_path_str(r));
+            let mut prefix = exact.clone();
+            if !prefix.ends_with('\\') && !prefix.ends_with('/') {
+                prefix.push(std::path::MAIN_SEPARATOR);
             }
-            s
+            (exact, prefix)
         })
         .collect();
 
@@ -243,7 +422,10 @@ fn prune_missing_books(
         .iter()
         .filter(|(p, _)| {
             let key = path_compare_key(p);
-            root_prefixes.iter().any(|pref| key.starts_with(pref)) && !seen_keys.contains(&key)
+            let under_root = root_keys
+                .iter()
+                .any(|(exact, pref)| key == *exact || key.starts_with(pref));
+            under_root && !seen_keys.contains(&key)
         })
         .map(|(_, fp)| fp.id)
         .collect();

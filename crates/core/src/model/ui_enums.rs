@@ -157,14 +157,19 @@ impl CoverFit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TitleDisplayMode {
+    /// Display the original archive/folder filename stem directly without renaming.
     #[default]
+    OriginalFilename,
+    /// Display parsed or online-fetched English/standard metadata title.
     Standard,
+    /// Prefer online-fetched Japanese metadata title when available.
     PreferJapanese,
 }
 
 impl TitleDisplayMode {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::OriginalFilename => "original_filename",
             Self::Standard => "standard",
             Self::PreferJapanese => "prefer_japanese",
         }
@@ -172,22 +177,25 @@ impl TitleDisplayMode {
 
     pub fn from_str_db(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
+            "standard" | "metadata_title" | "parsed" => Self::Standard,
             "prefer_japanese" | "jp" | "japanese" => Self::PreferJapanese,
-            _ => Self::Standard,
+            _ => Self::OriginalFilename,
         }
     }
 
     pub fn to_index(self) -> i32 {
         match self {
-            Self::Standard => 0,
-            Self::PreferJapanese => 1,
+            Self::OriginalFilename => 0,
+            Self::Standard => 1,
+            Self::PreferJapanese => 2,
         }
     }
 
     pub fn from_index(idx: i32) -> Self {
         match idx {
-            1 => Self::PreferJapanese,
-            _ => Self::Standard,
+            1 => Self::Standard,
+            2 => Self::PreferJapanese,
+            _ => Self::OriginalFilename,
         }
     }
 }
@@ -343,5 +351,49 @@ impl SortOrder {
             4 => Self::LastReadDesc,
             _ => Self::ImportedDesc,
         }
+    }
+
+    pub fn default_direction(self) -> SortDirection {
+        match self {
+            Self::TitleAsc => SortDirection::Asc,
+            Self::ImportedDesc | Self::PageCountDesc | Self::RatingDesc | Self::LastReadDesc => {
+                SortDirection::Desc
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SortDirection {
+    #[default]
+    Desc,
+    Asc,
+}
+
+impl SortDirection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Desc => "desc",
+            Self::Asc => "asc",
+        }
+    }
+
+    pub fn from_str_db(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "asc" => Self::Asc,
+            _ => Self::Desc,
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Desc => Self::Asc,
+            Self::Asc => Self::Desc,
+        }
+    }
+
+    pub fn is_asc(self) -> bool {
+        matches!(self, Self::Asc)
     }
 }

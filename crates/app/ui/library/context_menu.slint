@@ -1,0 +1,249 @@
+// Right-click context menu for library BookCards.
+
+import { Tokens, CollectionItem } from "../tokens.slint";
+
+export component ContextMenuItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Tokens.radius-sm;
+    background: ta.has-hover ? (danger ? #4A2028 : Tokens.bg-hover) : transparent;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            color: danger ? Tokens.accent : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-sm;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component BookContextMenu inherits Rectangle {
+    in property <int> book-id: -1;
+    in property <int> last-read-page: 0;
+    in property <bool> is-favorited: false;
+    in property <int> rating: 0;
+    in property <bool> is-selected: false;
+    in property <length> anchor-x: 100px;
+    in property <length> anchor-y: 100px;
+    in property <[CollectionItem]> collections;
+
+    callback dismissed();
+    callback read-book(int, int);
+    callback open-detail(int);
+    callback toggle-favorite(int);
+    callback add-to-collection(int, int);
+    callback set-rating(int, int);
+    callback copy-title(int);
+    callback toggle-select(int);
+    callback smart-match-book(int);
+    callback edit-metadata(int);
+    callback open-folder(int);
+    callback remove-record(int);
+
+    property <bool> show-collections: false;
+
+    width: 100%;
+    height: 100%;
+
+    TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.dismissed();
+            }
+        }
+    }
+
+    menu-box := Rectangle {
+        property <length> menu-w: 236px;
+        property <length> menu-h: Math.min(parent.height - 24px, menu-col.preferred-height);
+
+        x: Math.max(12px, Math.min(root.anchor-x, parent.width - self.menu-w - 12px));
+        y: Math.max(12px, Math.min(root.anchor-y, parent.height - self.menu-h - 12px));
+        width: self.menu-w;
+        height: self.menu-h;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        clip: true;
+
+        TouchArea {}
+
+        menu-col := VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+
+            ContextMenuItem {
+                label: root.last-read-page > 0
+                    ? ("繼續閱讀（第 " + (root.last-read-page + 1) + " 頁）")
+                    : "立即閱讀";
+                clicked => {
+                    root.dismissed();
+                    root.read-book(root.book-id, root.last-read-page);
+                }
+            }
+            if root.last-read-page > 0 : ContextMenuItem {
+                label: "從第 1 頁重看";
+                clicked => {
+                    root.dismissed();
+                    root.read-book(root.book-id, 0);
+                }
+            }
+            ContextMenuItem {
+                label: "查看作品詳情";
+                clicked => {
+                    root.dismissed();
+                    root.open-detail(root.book-id);
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            ContextMenuItem {
+                label: root.is-favorited ? "移出我的最愛" : "加入我的最愛";
+                clicked => {
+                    root.dismissed();
+                    root.toggle-favorite(root.book-id);
+                }
+            }
+            ContextMenuItem {
+                label: root.show-collections ? "▾ 加入收藏夾..." : "▸ 加入收藏夾...";
+                clicked => { root.show-collections = !root.show-collections; }
+            }
+            if root.show-collections : VerticalLayout {
+                padding-left: 10px;
+                spacing: 1px;
+                for col in root.collections : Rectangle {
+                    height: 28px;
+                    border-radius: Tokens.radius-sm;
+                    background: cm-ta.has-hover ? Tokens.bg-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: "+ " + col.name;
+                            color: Tokens.text-secondary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    cm-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.dismissed();
+                            root.add-to-collection(root.book-id, col.id);
+                        }
+                    }
+                }
+            }
+
+            // Inline 1..5 Star Quick Rating Row
+            Rectangle {
+                height: 34px;
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 4px;
+                        Text {
+                            text: "評分:";
+                            color: Tokens.text-muted;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            vertical-alignment: center;
+                        }
+                        for star in [1, 2, 3, 4, 5] : Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 4px;
+                            background: star == root.rating ? Tokens.accent-soft : (st-ta.has-hover ? Tokens.bg-hover : transparent);
+                            Text {
+                                text: star + "★";
+                                color: star <= root.rating ? Tokens.star-gold : Tokens.text-muted;
+                                font-family: Tokens.font-family;
+                                font-size: 11px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            st-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.dismissed();
+                                    root.set-rating(root.book-id, star == root.rating ? 0 : star);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            ContextMenuItem {
+                label: "複製檔名／標題";
+                clicked => {
+                    root.dismissed();
+                    root.copy-title(root.book-id);
+                }
+            }
+            ContextMenuItem {
+                label: root.is-selected ? "取消多選此本" : "加入多選";
+                clicked => {
+                    root.dismissed();
+                    root.toggle-select(root.book-id);
+                }
+            }
+            ContextMenuItem {
+                label: "線上智能匹配元數據";
+                clicked => {
+                    root.dismissed();
+                    root.smart-match-book(root.book-id);
+                }
+            }
+            ContextMenuItem {
+                label: "編輯資訊／標籤";
+                clicked => {
+                    root.dismissed();
+                    root.edit-metadata(root.book-id);
+                }
+            }
+            ContextMenuItem {
+                label: "開啟所在資料夾";
+                clicked => {
+                    root.dismissed();
+                    root.open-folder(root.book-id);
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            ContextMenuItem {
+                label: "移除書庫紀錄（不刪原檔）";
+                danger: true;
+                clicked => {
+                    root.dismissed();
+                    root.remove-record(root.book-id);
+                }
+            }
+        }
+    }
+}

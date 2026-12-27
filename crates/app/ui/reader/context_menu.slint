@@ -1,0 +1,217 @@
+// Reader Right-Click Context Menu (#16):
+// Auto-flip slideshow toggle + interval presets, save current page, copy page image,
+// bookmark toggle, drawer toggle, view mode cycle, and fullscreen toggle.
+
+import { Tokens } from "../tokens.slint";
+
+component ReaderMenuRow inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut: "";
+    in property <bool> active: false;
+    callback triggered();
+
+    height: 32px;
+    border-radius: Tokens.radius-sm;
+    background: row-ta.has-hover ? Tokens.bg-hover : (root.active ? Tokens.accent-soft : transparent);
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        HorizontalLayout {
+            height: 22px;
+            spacing: 8px;
+            Text {
+                text: root.label;
+                color: root.active ? Tokens.accent : Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                font-weight: root.active ? 700 : 500;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.shortcut != "" : Text {
+                text: root.shortcut;
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    row-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.triggered(); }
+    }
+}
+
+export component ReaderContextMenu inherits Rectangle {
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+    in property <bool> slideshow-active: false;
+    in property <int> slideshow-secs: 5;
+    in property <bool> current-page-bookmarked: false;
+
+    callback close();
+    callback toggle-slideshow();
+    callback set-slideshow-secs(int);
+    callback save-current-page();
+    callback copy-current-page();
+    callback toggle-bookmark();
+    callback toggle-drawer();
+    callback cycle-view-mode();
+    callback toggle-fullscreen();
+
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // Outside click dismisses menu
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.close();
+            }
+        }
+    }
+
+    menu := Rectangle {
+        property <length> clamped-x: Math.max(12px, Math.min(root.anchor-x, root.width - self.width - 12px));
+        property <length> clamped-y: Math.max(12px, Math.min(root.anchor-y, root.height - self.height - 12px));
+
+        x: self.clamped-x;
+        y: self.clamped-y;
+        width: 244px;
+        height: 312px;
+        border-radius: Tokens.radius-md;
+        background: #1B1B24FA;
+        border-width: 1px;
+        border-color: Tokens.border;
+
+        // Absorb clicks on menu background
+        TouchArea { width: 100%; height: 100%; }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 4px;
+
+            ReaderMenuRow {
+                label: root.slideshow-active ? "⏸ 停止自動翻頁" : "▶ 開始自動翻頁（幻燈片）";
+                shortcut: "P";
+                active: root.slideshow-active;
+                triggered => {
+                    root.close();
+                    root.toggle-slideshow();
+                }
+            }
+
+            // Slideshow interval quick presets
+            Rectangle {
+                height: 30px;
+                background: transparent;
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 4px;
+                        Text {
+                            text: "間隔";
+                            color: Tokens.text-muted;
+                            font-family: Tokens.font-family;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            width: 32px;
+                        }
+                        for secs in [3, 5, 8, 15] : Rectangle {
+                            horizontal-stretch: 1;
+                            height: 24px;
+                            border-radius: 4px;
+                            background: root.slideshow-secs == secs
+                                ? Tokens.accent-soft
+                                : (iv-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+                            border-width: 1px;
+                            border-color: root.slideshow-secs == secs ? Tokens.accent : Tokens.border;
+                            Text {
+                                text: secs + "秒";
+                                color: root.slideshow-secs == secs ? Tokens.accent : Tokens.text-secondary;
+                                font-family: Tokens.font-family;
+                                font-size: 11px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            iv-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.set-slideshow-secs(secs); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            ReaderMenuRow {
+                label: "另存目前頁面圖片...";
+                triggered => {
+                    root.close();
+                    root.save-current-page();
+                }
+            }
+
+            ReaderMenuRow {
+                label: "複製目前頁面圖片";
+                triggered => {
+                    root.close();
+                    root.copy-current-page();
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            ReaderMenuRow {
+                label: root.current-page-bookmarked ? "★ 移除本頁書籤" : "☆ 加入本頁書籤";
+                shortcut: "B";
+                active: root.current-page-bookmarked;
+                triggered => {
+                    root.close();
+                    root.toggle-bookmark();
+                }
+            }
+
+            ReaderMenuRow {
+                label: "縮圖與書籤抽屜";
+                shortcut: "T";
+                triggered => {
+                    root.close();
+                    root.toggle-drawer();
+                }
+            }
+
+            ReaderMenuRow {
+                label: "切換閱讀模式";
+                shortcut: "M";
+                triggered => {
+                    root.close();
+                    root.cycle-view-mode();
+                }
+            }
+
+            ReaderMenuRow {
+                label: "切換全螢幕";
+                shortcut: "F";
+                triggered => {
+                    root.close();
+                    root.toggle-fullscreen();
+                }
+            }
+        }
+    }
+}

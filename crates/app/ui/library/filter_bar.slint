@@ -1,0 +1,385 @@
+// View A sub-header, quick view controls (#10), quick filter pills (#9), and active filter chips (#5).
+
+import { Tokens, FilterChipItem } from "../tokens.slint";
+import { CloseIcon } from "../icons.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component MiniToolbarPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 26px;
+    border-radius: Tokens.radius-sm;
+    background: active ? Tokens.accent-soft : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+    border-width: 1px;
+    border-color: active ? Tokens.accent : Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.label;
+            color: active ? Tokens.accent : Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            font-weight: active ? 700 : 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LibraryFilterBar inherits VerticalLayout {
+    in property <int> filtered-count: 0;
+    in property <string> scan-status-text: "";
+    in property <int> active-scope: 0;
+    in property <int> not-found-books: 0;
+    in property <int> pending-unmatched-books: 0;
+    in property <bool> is-batch-matching: false;
+
+    in property <bool> sort-asc: false;
+    in property <int> card-density: 1;
+    in property <int> cover-fit: 0;
+    in property <bool> selection-mode: false;
+    in property <string> search-text: "";
+    in property <[FilterChipItem]> filter-chips;
+
+    property <bool> show-save-smart-box: false;
+    property <string> smart-name-text: "";
+
+    callback toggle-sort-dir();
+    callback cycle-card-density();
+    callback toggle-cover-fit();
+    callback toggle-selection-mode();
+    callback toggle-quick-filter(string);
+    callback remove-filter-chip(int);
+    callback toggle-filter-chip-negation(int);
+    callback filter-chip-context-menu(int, string, bool, length, length);
+    callback clear-all-filters();
+    callback save-smart-collection(string);
+    callback toggle-batch-match();
+    callback batch-match-not-found();
+    callback retry-smart-match-not-found();
+    callback batch-match-filtered();
+
+    // Row 1: Count, scan status, quick view switches, and batch match CTAs (44px centered)
+    Rectangle {
+        height: 44px;
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            alignment: center;
+            HorizontalLayout {
+                height: 26px;
+                spacing: 6px;
+
+                Text {
+                    text: "顯示 " + root.filtered-count + " 本";
+                    color: Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                if root.scan-status-text != "" : Text {
+                    text: root.scan-status-text;
+                    color: Tokens.accent;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.scan-status-text == "" : Rectangle { horizontal-stretch: 1; }
+
+                // Quick sort-direction, density, cover-fit & multi-select controls (#4, #10)
+                MiniToolbarPill {
+                    label: root.sort-asc ? "↑ 升冪" : "↓ 降冪";
+                    active: root.sort-asc;
+                    clicked => { root.toggle-sort-dir(); }
+                }
+                MiniToolbarPill {
+                    label: root.card-density == 0 ? "密度: 緊湊" : (root.card-density == 2 ? "密度: 寬敞" : "密度: 標準");
+                    clicked => { root.cycle-card-density(); }
+                }
+                MiniToolbarPill {
+                    label: root.cover-fit == 1 ? "封面: 完整" : "封面: 裁切";
+                    clicked => { root.toggle-cover-fit(); }
+                }
+                MiniToolbarPill {
+                    label: root.selection-mode ? "✓ 多選中" : "多選";
+                    active: root.selection-mode;
+                    clicked => { root.toggle-selection-mode(); }
+                }
+
+                if root.active-scope == 4 && root.not-found-books > 0 && !root.is-batch-matching : Rectangle {
+                    height: 26px;
+                    border-radius: Tokens.radius-sm;
+                    background: rnh-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text {
+                            text: "智能重試 (" + root.not-found-books + ")";
+                            color: #FFFFFF;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    rnh-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.retry-smart-match-not-found(); }
+                    }
+                }
+                if root.active-scope == 4 && root.not-found-books > 0 && !root.is-batch-matching : Rectangle {
+                    height: 26px;
+                    border-radius: Tokens.radius-sm;
+                    background: ehb-ta.has-hover ? Tokens.bg-hover : Tokens.warn-bg;
+                    border-width: 1px;
+                    border-color: Tokens.warn-border;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text {
+                            text: "僅 EH (" + root.not-found-books + ")";
+                            color: Tokens.warn-fg;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    ehb-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.batch-match-not-found(); }
+                    }
+                }
+                if root.filter-chips.length > 0 && root.filtered-count > 0 && !root.is-batch-matching : MiniToolbarPill {
+                    label: "補全目前列表";
+                    clicked => { root.batch-match-filtered(); }
+                }
+                if root.pending-unmatched-books > 0 || root.is-batch-matching : Rectangle {
+                    height: 26px;
+                    border-radius: Tokens.radius-sm;
+                    background: root.is-batch-matching ? #4A2028 : (bm-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+                    border-width: 1px;
+                    border-color: root.is-batch-matching ? Tokens.accent : Tokens.border;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text {
+                            text: root.is-batch-matching
+                                ? "停止補全"
+                                : ("智能補全 (" + root.pending-unmatched-books + ")");
+                            color: root.is-batch-matching ? Tokens.accent : Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    bm-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-batch-match(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Row 2: One-click quick filters (#9) + interactive Active Filter Chips (#5) (36px centered)
+    Rectangle {
+        height: 36px;
+        ScrollView {
+            width: parent.width;
+            height: parent.height;
+            content-height: 36px;
+
+            VerticalLayout {
+                height: 36px;
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: center;
+
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 6px;
+                    alignment: start;
+
+                    MiniToolbarPill { label: "未讀"; clicked => { root.toggle-quick-filter("status:unread"); } }
+                    MiniToolbarPill { label: "閱讀中"; clicked => { root.toggle-quick-filter("status:reading"); } }
+                    MiniToolbarPill { label: "已讀"; clicked => { root.toggle-quick-filter("status:finished"); } }
+                    MiniToolbarPill { label: "★4+"; clicked => { root.toggle-quick-filter("rating:>=4"); } }
+                    MiniToolbarPill { label: "資料夾本"; clicked => { root.toggle-quick-filter("format:dir"); } }
+
+                    if root.filter-chips.length > 0 : VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 1px;
+                            height: 18px;
+                            background: Tokens.border;
+                        }
+                    }
+
+                    for chip in root.filter-chips : Rectangle {
+                        height: 26px;
+                        border-radius: 13px;
+                        background: chip.negated ? #4A2028 : Tokens.accent-soft;
+                        border-width: 1px;
+                        border-color: chip.negated ? #C5304A : Tokens.accent;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 4px;
+                            alignment: start;
+
+                            Rectangle {
+                                HorizontalLayout {
+                                    Text {
+                                        text: chip.label;
+                                        color: chip.negated ? #FFB3C1 : #FFFFFF;
+                                        font-family: Tokens.font-family;
+                                        font-size: Tokens.font-xs;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    pointer-event(ev) => {
+                                        if (ev.kind == PointerEventKind.up) {
+                                            if (ev.button == PointerEventButton.right) {
+                                                root.filter-chip-context-menu(
+                                                    chip.token-index,
+                                                    chip.raw-token,
+                                                    chip.negated,
+                                                    self.absolute-position.x + self.mouse-x,
+                                                    self.absolute-position.y + self.mouse-y
+                                                );
+                                            } else if (ev.button == PointerEventButton.left) {
+                                                root.toggle-filter-chip-negation(chip.token-index);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 18px;
+                                    height: 18px;
+                                    border-radius: 9px;
+                                    background: rm-chip-ta.has-hover ? #00000040 : transparent;
+                                    CloseIcon { x: 2px; y: 2px; icon-color: #FFFFFF; }
+                                    rm-chip-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.remove-filter-chip(chip.token-index); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.filter-chips.length > 0 && !root.show-save-smart-box : MiniToolbarPill {
+                        label: "★ 存為智慧收藏夾";
+                        clicked => {
+                            root.smart-name-text = "";
+                            root.show-save-smart-box = true;
+                        }
+                    }
+
+                    if root.filter-chips.length > 0 && root.show-save-smart-box : HorizontalLayout {
+                        height: 26px;
+                        spacing: 4px;
+                        Rectangle {
+                            width: 148px;
+                            height: 26px;
+                            border-radius: Tokens.radius-sm;
+                            background: Tokens.bg-input;
+                            border-width: 1px;
+                            border-color: Tokens.accent;
+                            TextInput {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: parent.height;
+                                text <=> root.smart-name-text;
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                vertical-alignment: center;
+                                accepted => {
+                                    if (root.smart-name-text != "") {
+                                        root.save-smart-collection(root.smart-name-text);
+                                        root.smart-name-text = "";
+                                        root.show-save-smart-box = false;
+                                    }
+                                }
+                            }
+                            if root.smart-name-text == "" : Text {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: parent.height;
+                                text: "輸入名稱按 Enter...";
+                                color: Tokens.text-muted;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-xs;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle {
+                            height: 26px;
+                            border-radius: Tokens.radius-sm;
+                            background: sv-sm-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: "儲存";
+                                    color: #FFFFFF;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-xs;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            sv-sm-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if (root.smart-name-text != "") {
+                                        root.save-smart-collection(root.smart-name-text);
+                                        root.smart-name-text = "";
+                                        root.show-save-smart-box = false;
+                                    }
+                                }
+                            }
+                        }
+                        MiniToolbarPill {
+                            label: "取消";
+                            clicked => { root.show-save-smart-box = false; }
+                        }
+                    }
+
+                    if root.filter-chips.length > 0 : MiniToolbarPill {
+                        label: "清除條件";
+                        clicked => {
+                            root.show-save-smart-box = false;
+                            root.clear-all-filters();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -22,6 +22,21 @@ fn sanitize_non_negative(v: f32) -> f32 {
 
 /// Compute the exact logical row height (in logical px) of a single page in `ViewMode::VerticalStrip`.
 pub fn compute_strip_row_height(viewport_w: f32, dpi_scale: f32, aspect_ratio: f32) -> f32 {
+    compute_strip_row_height_with_max_width(
+        viewport_w,
+        dpi_scale,
+        aspect_ratio,
+        VERTICAL_STRIP_MAX_WIDTH_PX,
+    )
+}
+
+/// Variant supporting custom max strip width / zoomed width (`#7`).
+pub fn compute_strip_row_height_with_max_width(
+    viewport_w: f32,
+    dpi_scale: f32,
+    aspect_ratio: f32,
+    max_width_px: f32,
+) -> f32 {
     let vp_w = sanitize_non_negative(viewport_w);
     let dpi = if dpi_scale.is_finite() {
         dpi_scale.max(0.5)
@@ -33,7 +48,12 @@ pub fn compute_strip_row_height(viewport_w: f32, dpi_scale: f32, aspect_ratio: f
     } else {
         DEFAULT_STRIP_ASPECT_RATIO
     };
-    let content_w = vp_w.min(VERTICAL_STRIP_MAX_WIDTH_PX);
+    let max_w = if max_width_px.is_finite() && max_width_px > 0.0 {
+        max_width_px
+    } else {
+        VERTICAL_STRIP_MAX_WIDTH_PX
+    };
+    let content_w = vp_w.min(max_w);
     let snapped_h = (content_w * ar * dpi).round() / dpi;
     snapped_h.max(STRIP_MIN_ROW_HEIGHT_PX)
 }

@@ -1,14 +1,15 @@
 // Root MainWindow assembling Library (0), Detail (1), Reader (2), Taxonomy Directory (3), and Settings Overlay.
 
-import { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem } from "tokens.slint";
+import { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, SmartCollectionItem, SearchHistoryItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem, FilterChipItem, RelatedBookItem, BookmarkItem, DuplicateBookItem, DuplicateGroupItem } from "tokens.slint";
 import { LibraryView } from "library.slint";
 import { DetailView } from "detail.slint";
 import { ReaderView } from "reader.slint";
 import { TaxonomyView } from "taxonomy.slint";
 import { SettingsOverlay } from "settings.slint";
+import { DuplicatesDialogOverlay } from "duplicates_dialog.slint";
 import { ToastBanner } from "components.slint";
 
-export { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem }
+export { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, SmartCollectionItem, SearchHistoryItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem, FilterChipItem, RelatedBookItem, BookmarkItem, DuplicateBookItem, DuplicateGroupItem }
 
 export component MainWindow inherits Window {
     title: "DoujinVault — 本地原生同人本管理與閱讀器";
@@ -24,12 +25,19 @@ export component MainWindow inherits Window {
     // 0 = Library Home, 1 = Book Detail, 2 = Native Reader, 3 = Taxonomy Directory
     in-out property <int> active-view: 0;
     in-out property <bool> show-settings: false;
+    in-out property <bool> show-duplicates: false;
+    in property <[DuplicateGroupItem]> duplicate-groups;
+    in property <int> duplicate-total-books: 0;
     in-out property <string> toast-message: "";
 
     // ── Library State ────────────────────────────────────────────────────────
     in-out property <string> search-text: "";
     in property <[AutocompleteItem]> autocomplete-items;
+    in property <[SearchHistoryItem]> search-history;
+    in-out property <bool> show-search-history: false;
     in property <int> sort-order: 0;
+    in property <bool> sort-asc: false;
+    in-out property <bool> sidebar-open: true;
     in property <int> active-scope: 0;
     in property <int> active-collection-id: -1;
     in property <int> total-books: 0;
@@ -45,13 +53,18 @@ export component MainWindow inherits Window {
     in property <int> batch-status-kind: 0;
     in property <bool> has-batch-log: false;
     in property <[CollectionItem]> collections;
+    in property <[SmartCollectionItem]> smart-collections;
     in property <[TagChipData]> popular-parodies;
     in property <[TagChipData]> popular-artists;
     in property <[TagChipData]> popular-languages;
+    in property <[FilterChipItem]> filter-chips;
     in property <[GridRowData]> grid-rows;
     in property <int> grid-columns: 5;
     in property <int> library-card-density: 1;
     in property <int> library-cover-fit: 0;
+    in property <bool> selection-mode: false;
+    in property <int> selected-count: 0;
+    in-out property <int> library-el-ctx-kind: 0;
 
     // ── Taxonomy Directory State ─────────────────────────────────────────────
     in property <int> taxonomy-category: 0;
@@ -59,9 +72,11 @@ export component MainWindow inherits Window {
     in-out property <string> taxonomy-filter: "";
     in property <int> taxonomy-total: 0;
     in property <[TaxonomyRowData]> taxonomy-rows;
+    in-out property <bool> taxonomy-ctx-visible: false;
 
     // ── Detail State ─────────────────────────────────────────────────────────
     in property <int> detail-book-id: -1;
+    in-out property <int> detail-ctx-kind: 0;
     in property <string> detail-title: "";
     in property <string> detail-title-jp: "";
     in property <string> detail-gallery-id: "";
@@ -84,12 +99,14 @@ export component MainWindow inherits Window {
     in property <image> detail-cover;
     in property <[TagGroupData]> detail-tag-groups;
     in property <[CollectionRowData]> detail-collection-rows;
+    in property <[RelatedBookItem]> detail-related-books;
     in property <[PageThumbRow]> detail-thumb-rows;
     in-out property <string> detail-url-input: "";
     in property <bool> detail-is-fetching: false;
     in property <bool> detail-show-candidates: false;
     in property <[CandidateItem]> detail-candidates;
     in-out property <bool> detail-show-manual-editor: false;
+    in-out property <bool> detail-manual-editor-dirty: false;
     in-out property <string> detail-manual-title: "";
     in-out property <string> detail-manual-title-jp: "";
     in-out property <string> detail-manual-source-url: "";
@@ -123,6 +140,22 @@ export component MainWindow inherits Window {
     in property <image> reader-secondary-image;
     in property <bool> reader-show-secondary: false;
     in property <[StripPageItem]> reader-strip-pages;
+    in property <int> reader-rating: 0;
+    in property <bool> reader-is-favorited: false;
+    in property <bool> reader-has-prev-book: false;
+    in property <bool> reader-has-next-book: false;
+    in property <bool> reader-is-rtl: true;
+    in property <int> reader-double-offset: 0;
+    in property <bool> reader-single-cover: true;
+    in property <int> reader-strip-width-px: 1100;
+    in property <bool> reader-show-corner-page: true;
+    in property <bool> reader-current-page-bookmarked: false;
+    in property <bool> reader-slideshow-active: false;
+    in property <int> reader-slideshow-secs: 5;
+    in-out property <bool> reader-show-drawer: false;
+    in-out property <bool> reader-show-context-menu: false;
+    in property <string> reader-end-of-book-prompt: "";
+    in property <[BookmarkItem]> reader-bookmarks;
 
     // ── Settings State ───────────────────────────────────────────────────────
     in-out property <int> settings-active-tab: 0;
@@ -130,7 +163,9 @@ export component MainWindow inherits Window {
     in property <[CustomSourceItem]> settings-custom-sources;
     in property <int> settings-zip-count: 0;
     in-out property <bool> settings-show-zip-confirm: false;
+    in-out property <bool> settings-show-discard-confirm: false;
     in-out property <bool> settings-auto-scan-on-startup: false;
+    in-out property <bool> settings-watch-library-folders: false;
     in property <string> settings-data-dir-path: "";
     in-out property <int> settings-card-density: 1;
     in-out property <int> settings-cover-fit: 0;
@@ -151,46 +186,96 @@ export component MainWindow inherits Window {
     in property <bool> settings-net-test-ok: false;
     in-out property <int> settings-batch-interval-preset: 1;
     in-out property <bool> settings-auto-fallback-ehentai: true;
+    in property <string> settings-meta-health-api: "";
+    in property <bool> settings-meta-health-api-ok: false;
+    in property <string> settings-meta-health-dict: "";
+    in property <bool> settings-meta-health-dict-ok: false;
+    in property <string> settings-meta-health-offline: "";
+    in property <bool> settings-meta-health-offline-ok: false;
     in-out property <int> settings-view-mode: 0;
     in-out property <int> settings-direction: 0;
     in-out property <int> settings-sensitivity: 0;
     in-out property <bool> settings-double-page-single-cover: true;
+    in-out property <int> settings-reader-slideshow-secs: 5;
     in-out property <int> settings-cache-mb: 256;
     in-out property <int> settings-preload-pages: 2;
     in-out property <int> settings-reader-resize-filter: 0;
     in-out property <bool> settings-reader-upscale-small-pages: true;
     in-out property <int> settings-reader-sharpen: 0;
     in-out property <int> settings-renderer-backend: 0;
+    in-out property <bool> settings-lan-server-enabled: false;
+    in-out property <bool> settings-lan-server-bind-lan: false;
+    in-out property <string> settings-lan-server-port: "8787";
+    in-out property <string> settings-lan-server-token: "";
+    in property <bool> settings-lan-server-running: false;
+    in property <string> settings-lan-server-web-url: "";
+    in property <string> settings-lan-server-opds-url: "";
+    in property <string> settings-lan-server-status-text: "";
 
     // ── Callbacks ────────────────────────────────────────────────────────────
     callback search-edited(string);
     callback search-submitted(string);
     callback autocomplete-selected(string);
+    callback autocomplete-confirm-index(int);
     callback set-sort-order(int);
+    callback toggle-sort-dir();
+    callback cycle-card-density();
+    callback toggle-cover-fit();
+    callback sidebar-toggled(bool);
     callback reset-to-home();
     callback set-scope(int, int);
     callback open-taxonomy(int);
     callback open-random-book();
     callback trigger-scan();
+    callback onboarding-add-folder();
     callback toggle-batch-match();
     callback batch-match-not-found();
     callback retry-smart-match-not-found();
+    callback batch-match-filtered();
     callback dismiss-batch-status();
     callback open-batch-log();
     callback copy-batch-status();
     callback open-book(int);
+    callback read-book(int, int);
     callback toggle-favorite(int);
+    callback book-add-to-collection(int, int);
+    callback book-set-rating(int, int);
+    callback book-copy-title(int);
+    callback book-smart-match(int);
+    callback book-edit-metadata(int);
+    callback book-open-folder(int);
+    callback book-remove-record(int);
+    callback paste-into-search(bool);
     callback create-collection(string);
     callback rename-collection(int, string);
     callback delete-collection(int);
-    callback quick-tag-clicked(string, string);
+    callback save-smart-collection(string);
+    callback apply-smart-collection(string);
+    callback rename-smart-collection(int, string);
+    callback delete-smart-collection(int);
+    callback apply-search-history(string);
+    callback delete-search-history(string);
+    callback clear-search-history();
+    callback quick-tag-clicked(string, string, int);
+    callback toggle-quick-filter(string);
+    callback remove-filter-chip(int);
+    callback toggle-filter-chip-negation(int);
+    callback toggle-selection-mode();
+    callback toggle-book-select(int, bool);
+    callback select-all-visible();
+    callback clear-selection();
+    callback batch-add-collection(int);
+    callback batch-set-rating(int);
+    callback batch-add-tag(string);
+    callback batch-match-selected();
+    callback batch-remove-records();
     callback grid-width-changed(int);
 
     callback taxonomy-go-back();
     callback taxonomy-select-category(int);
     callback taxonomy-set-sort(int);
     callback taxonomy-filter-changed(string);
-    callback taxonomy-tag-selected(string, string);
+    callback taxonomy-tag-selected(string, string, int);
 
     callback detail-go-back();
     callback detail-navigate-prev();
@@ -203,6 +288,11 @@ export component MainWindow inherits Window {
     callback detail-start-reading(int);
     callback detail-set-rating(int);
     callback detail-toggle-collection(int);
+    callback detail-create-and-attach-collection(string);
+    callback detail-set-cover-page(int);
+    callback detail-copy-page-image(int);
+    callback detail-save-page-image(int);
+    callback detail-paste-url(bool);
     callback detail-open-folder();
     callback detail-tag-clicked(string, string, int);
     callback detail-import-url(string);
@@ -236,14 +326,37 @@ export component MainWindow inherits Window {
     callback reader-cycle-view-mode();
     callback reader-toggle-fullscreen();
     callback reader-jump-page(int);
+    callback reader-jump-page-text(string);
     callback reader-strip-scrolled(float, float);
+    callback reader-set-rating(int);
+    callback reader-toggle-favorite();
+    callback reader-navigate-prev-book();
+    callback reader-navigate-next-book();
+    callback reader-toggle-direction();
+    callback reader-toggle-double-offset();
+    callback reader-toggle-single-cover();
+    callback reader-cycle-strip-width();
+    callback reader-toggle-corner-page();
+    callback reader-toggle-slideshow();
+    callback reader-set-slideshow-secs(int);
+    callback reader-save-current-page();
+    callback reader-copy-current-page();
+    callback reader-toggle-bookmark();
+    callback reader-remove-bookmark(int);
+    callback reader-toggle-drawer();
+    callback reader-drawer-scrolled(float, float);
     callback reader-exit();
 
     callback settings-opened();
+    callback settings-request-close();
+    callback settings-discard-and-close();
     callback settings-add-root();
     callback settings-remove-root(int);
     callback settings-request-zip-rename();
     callback settings-confirm-zip-rename();
+    callback settings-open-duplicates();
+    callback duplicates-refresh();
+    callback duplicates-remove-record(int);
     callback settings-open-data-dir();
     callback settings-toggle-rebuild-thumbs();
     callback settings-cleanup-orphan-thumbs();
@@ -254,6 +367,9 @@ export component MainWindow inherits Window {
     callback settings-add-custom-source(string, string, string);
     callback settings-remove-custom-source(int);
     callback settings-test-network();
+    callback settings-generate-lan-token();
+    callback settings-copy-lan-text(string, string);
+    callback settings-open-lan-web-url();
     callback settings-save();
 
     public function focus-reader-view() {
@@ -276,29 +392,90 @@ export component MainWindow inherits Window {
         global-keys.focus();
     }
 
+    public function focus-library-search() {
+        library-view.focus-search();
+    }
+
     global-keys := FocusScope {
         width: 100%;
         height: 100%;
 
         key-pressed(ev) => {
-            if (ev.text == Key.Escape) {
+            // Ctrl+F -> focus Library search box (#5)
+            if (ev.modifiers.control && (ev.text == "f" || ev.text == "F")) {
+                if (root.active-view == 0 && !root.show-settings) {
+                    library-view.focus-search();
+                    return accept;
+                }
+            }
+            // Ctrl+S -> save Settings or Metadata Editor (#8)
+            if (ev.modifiers.control && (ev.text == "s" || ev.text == "S")) {
                 if (root.show-settings) {
-                    root.settings-show-zip-confirm = false;
-                    root.show-settings = false;
+                    root.settings-save();
+                    return accept;
+                }
+                if (root.active-view == 1 && root.detail-show-manual-editor) {
+                    root.detail-manual-editor-dirty = false;
+                    root.detail-save-manual-metadata(
+                        root.detail-manual-title,
+                        root.detail-manual-title-jp,
+                        root.detail-manual-source-url,
+                        root.detail-manual-lang-badge-index,
+                        root.detail-manual-batch-mode,
+                        root.detail-manual-tags
+                    );
+                    return accept;
+                }
+            }
+            // F5 -> quick incremental scan (#14)
+            if (ev.text == Key.F5 && root.active-view == 0 && !root.show-settings) {
+                root.trigger-scan();
+                return accept;
+            }
+            // Alt+Left / Alt+Right -> prev/next book in Detail view (#13)
+            if (root.active-view == 1 && !root.show-settings && !root.detail-show-manual-editor && !root.detail-show-candidates) {
+                if (ev.modifiers.alt && ev.text == Key.LeftArrow && root.detail-has-prev-book) {
+                    root.detail-navigate-prev();
+                    return accept;
+                }
+                if (ev.modifiers.alt && ev.text == Key.RightArrow && root.detail-has-next-book) {
+                    root.detail-navigate-next();
+                    return accept;
+                }
+            }
+            if (ev.text == Key.Escape) {
+                if (root.show-duplicates) {
+                    root.show-duplicates = false;
+                    return accept;
+                }
+                if (root.show-settings) {
+                    if (root.settings-show-discard-confirm) {
+                        root.settings-show-discard-confirm = false;
+                    } else {
+                        root.settings-request-close();
+                    }
                     return accept;
                 }
                 if (root.active-view == 1) {
-                    if (root.detail-show-candidates) {
+                    if (root.detail-ctx-kind > 0) {
+                        root.detail-ctx-kind = 0;
+                    } else if (root.detail-show-candidates) {
                         root.detail-close-candidates();
                     } else if (root.detail-show-manual-editor) {
-                        root.detail-show-manual-editor = false;
+                        if (!root.detail-manual-editor-dirty) {
+                            root.detail-show-manual-editor = false;
+                        }
                     } else {
                         root.detail-go-back();
                     }
                     return accept;
                 }
                 if (root.active-view == 3) {
-                    root.taxonomy-go-back();
+                    if (root.taxonomy-ctx-visible) {
+                        root.taxonomy-ctx-visible = false;
+                    } else {
+                        root.taxonomy-go-back();
+                    }
                     return accept;
                 }
                 if (root.active-view == 0) {
@@ -317,7 +494,11 @@ export component MainWindow inherits Window {
             height: 100%;
             search-text <=> root.search-text;
             autocomplete-items: root.autocomplete-items;
+            search-history: root.search-history;
+            show-search-history <=> root.show-search-history;
             sort-order: root.sort-order;
+            sort-asc: root.sort-asc;
+            sidebar-open <=> root.sidebar-open;
             active-scope: root.active-scope;
             active-collection-id: root.active-collection-id;
             total-books: root.total-books;
@@ -333,26 +514,38 @@ export component MainWindow inherits Window {
             batch-status-kind: root.batch-status-kind;
             has-batch-log: root.has-batch-log;
             collections: root.collections;
+            smart-collections: root.smart-collections;
             popular-parodies: root.popular-parodies;
             popular-artists: root.popular-artists;
             popular-languages: root.popular-languages;
+            filter-chips: root.filter-chips;
             grid-rows: root.grid-rows;
             grid-columns: root.grid-columns;
             card-density: root.library-card-density;
             cover-fit: root.library-cover-fit;
+            selection-mode: root.selection-mode;
+            selected-count: root.selected-count;
+            el-ctx-kind <=> root.library-el-ctx-kind;
 
             search-edited(t) => { root.search-edited(t); }
             search-submitted(t) => { root.search-submitted(t); }
             autocomplete-selected(tok) => { root.autocomplete-selected(tok); }
+            autocomplete-confirm-index(i) => { root.autocomplete-confirm-index(i); }
             set-sort-order(s) => { root.set-sort-order(s); }
+            toggle-sort-dir => { root.toggle-sort-dir(); }
+            cycle-card-density => { root.cycle-card-density(); }
+            toggle-cover-fit => { root.toggle-cover-fit(); }
+            sidebar-toggled(open) => { root.sidebar-toggled(open); }
             reset-to-home => { root.reset-to-home(); }
             set-scope(sc, cid) => { root.set-scope(sc, cid); }
             open-taxonomy(cat) => { root.open-taxonomy(cat); }
             open-random-book => { root.open-random-book(); }
             trigger-scan => { root.trigger-scan(); }
+            onboarding-add-folder => { root.onboarding-add-folder(); }
             toggle-batch-match => { root.toggle-batch-match(); }
             batch-match-not-found => { root.batch-match-not-found(); }
             retry-smart-match-not-found => { root.retry-smart-match-not-found(); }
+            batch-match-filtered => { root.batch-match-filtered(); }
             dismiss-batch-status => { root.dismiss-batch-status(); }
             open-batch-log => { root.open-batch-log(); }
             copy-batch-status => { root.copy-batch-status(); }
@@ -362,11 +555,40 @@ export component MainWindow inherits Window {
                 global-keys.focus();
             }
             open-book(id) => { root.open-book(id); }
+            read-book(id, p) => { root.read-book(id, p); }
             toggle-favorite(id) => { root.toggle-favorite(id); }
+            book-add-to-collection(bid, cid) => { root.book-add-to-collection(bid, cid); }
+            book-set-rating(bid, r) => { root.book-set-rating(bid, r); }
+            book-copy-title(bid) => { root.book-copy-title(bid); }
+            book-smart-match(bid) => { root.book-smart-match(bid); }
+            book-edit-metadata(bid) => { root.book-edit-metadata(bid); }
+            book-open-folder(bid) => { root.book-open-folder(bid); }
+            book-remove-record(bid) => { root.book-remove-record(bid); }
+            copy-text(txt, lbl) => { root.detail-copy-text(txt, lbl); }
+            paste-into-search(submit) => { root.paste-into-search(submit); }
             create-collection(name) => { root.create-collection(name); }
             rename-collection(id, name) => { root.rename-collection(id, name); }
             delete-collection(id) => { root.delete-collection(id); }
-            quick-tag-clicked(ns, name) => { root.quick-tag-clicked(ns, name); }
+            save-smart-collection(name) => { root.save-smart-collection(name); }
+            apply-smart-collection(q) => { root.apply-smart-collection(q); }
+            rename-smart-collection(id, name) => { root.rename-smart-collection(id, name); }
+            delete-smart-collection(id) => { root.delete-smart-collection(id); }
+            apply-search-history(q) => { root.apply-search-history(q); }
+            delete-search-history(q) => { root.delete-search-history(q); }
+            clear-search-history => { root.clear-search-history(); }
+            quick-tag-clicked(ns, name, mode) => { root.quick-tag-clicked(ns, name, mode); }
+            toggle-quick-filter(tok) => { root.toggle-quick-filter(tok); }
+            remove-filter-chip(idx) => { root.remove-filter-chip(idx); }
+            toggle-filter-chip-negation(idx) => { root.toggle-filter-chip-negation(idx); }
+            toggle-selection-mode => { root.toggle-selection-mode(); }
+            toggle-book-select(id, sh) => { root.toggle-book-select(id, sh); }
+            select-all-visible => { root.select-all-visible(); }
+            clear-selection => { root.clear-selection(); }
+            batch-add-collection(cid) => { root.batch-add-collection(cid); }
+            batch-set-rating(r) => { root.batch-set-rating(r); }
+            batch-add-tag(t) => { root.batch-add-tag(t); }
+            batch-match-selected => { root.batch-match-selected(); }
+            batch-remove-records => { root.batch-remove-records(); }
             grid-width-changed(w) => { root.grid-width-changed(w); }
         }
 
@@ -375,6 +597,7 @@ export component MainWindow inherits Window {
             width: 100%;
             height: 100%;
             book-id: root.detail-book-id;
+            ctx-kind <=> root.detail-ctx-kind;
             title: root.detail-title;
             title-jp: root.detail-title-jp;
             gallery-id-badge: root.detail-gallery-id;
@@ -397,12 +620,14 @@ export component MainWindow inherits Window {
             cover: root.detail-cover;
             tag-groups: root.detail-tag-groups;
             collection-rows: root.detail-collection-rows;
+            related-books: root.detail-related-books;
             thumb-rows: root.detail-thumb-rows;
             quick-url-input <=> root.detail-url-input;
             is-fetching-meta: root.detail-is-fetching;
             show-candidates: root.detail-show-candidates;
             candidates: root.detail-candidates;
             show-manual-editor <=> root.detail-show-manual-editor;
+            manual-editor-dirty <=> root.detail-manual-editor-dirty;
             manual-title-text <=> root.detail-manual-title;
             manual-title-jp-text <=> root.detail-manual-title-jp;
             manual-source-url-text <=> root.detail-manual-source-url;
@@ -426,6 +651,14 @@ export component MainWindow inherits Window {
             start-reading(p) => { root.detail-start-reading(p); }
             set-rating(r) => { root.detail-set-rating(r); }
             toggle-collection(cid) => { root.detail-toggle-collection(cid); }
+            create-and-attach-collection(name) => { root.detail-create-and-attach-collection(name); }
+            open-related-book(id) => { root.open-book(id); }
+            read-related-book(id) => { root.read-book(id, 0); }
+            open-related-folder(id) => { root.book-open-folder(id); }
+            set-cover-page(p) => { root.detail-set-cover-page(p); }
+            copy-page-image(p) => { root.detail-copy-page-image(p); }
+            save-page-image(p) => { root.detail-save-page-image(p); }
+            paste-into-url(imp) => { root.detail-paste-url(imp); }
             open-folder => { root.detail-open-folder(); }
             tag-clicked(ns, name, mode) => { root.detail-tag-clicked(ns, name, mode); }
             import-by-url(u) => { root.detail-import-url(u); }
@@ -478,6 +711,23 @@ export component MainWindow inherits Window {
             secondary-image: root.reader-secondary-image;
             show-secondary-image: root.reader-show-secondary;
             strip-pages: root.reader-strip-pages;
+            drawer-thumb-rows: root.detail-thumb-rows;
+            bookmarks: root.reader-bookmarks;
+            rating: root.reader-rating;
+            is-favorited: root.reader-is-favorited;
+            has-prev-book: root.reader-has-prev-book;
+            has-next-book: root.reader-has-next-book;
+            is-rtl: root.reader-is-rtl;
+            double-offset: root.reader-double-offset;
+            single-cover: root.reader-single-cover;
+            strip-width-px: root.reader-strip-width-px;
+            show-corner-page: root.reader-show-corner-page;
+            current-page-bookmarked: root.reader-current-page-bookmarked;
+            slideshow-active: root.reader-slideshow-active;
+            slideshow-secs: root.reader-slideshow-secs;
+            show-drawer <=> root.reader-show-drawer;
+            show-context-menu <=> root.reader-show-context-menu;
+            end-of-book-prompt: root.reader-end-of-book-prompt;
 
             viewport-resized(w, h) => { root.reader-viewport-resized(w, h); }
             wheel-scrolled(dy, ctrl, w, h) => { root.reader-wheel-scrolled(dy, ctrl, w, h); }
@@ -493,7 +743,25 @@ export component MainWindow inherits Window {
             cycle-view-mode => { root.reader-cycle-view-mode(); }
             toggle-fullscreen => { root.reader-toggle-fullscreen(); }
             jump-to-page(p) => { root.reader-jump-page(p); }
+            jump-page-text(t) => { root.reader-jump-page-text(t); }
             strip-scrolled(y, ch) => { root.reader-strip-scrolled(y, ch); }
+            set-rating(r) => { root.reader-set-rating(r); }
+            toggle-favorite => { root.reader-toggle-favorite(); }
+            navigate-prev-book => { root.reader-navigate-prev-book(); }
+            navigate-next-book => { root.reader-navigate-next-book(); }
+            toggle-direction => { root.reader-toggle-direction(); }
+            toggle-double-offset => { root.reader-toggle-double-offset(); }
+            toggle-single-cover => { root.reader-toggle-single-cover(); }
+            cycle-strip-width => { root.reader-cycle-strip-width(); }
+            toggle-corner-page => { root.reader-toggle-corner-page(); }
+            toggle-slideshow => { root.reader-toggle-slideshow(); }
+            set-slideshow-secs(s) => { root.reader-set-slideshow-secs(s); }
+            save-current-page => { root.reader-save-current-page(); }
+            copy-current-page => { root.reader-copy-current-page(); }
+            toggle-bookmark => { root.reader-toggle-bookmark(); }
+            remove-bookmark(p) => { root.reader-remove-bookmark(p); }
+            toggle-drawer => { root.reader-toggle-drawer(); }
+            drawer-scrolled(sy, vh) => { root.reader-drawer-scrolled(sy, vh); }
             exit-reader => { root.reader-exit(); }
         }
 
@@ -506,12 +774,14 @@ export component MainWindow inherits Window {
             filter-text <=> root.taxonomy-filter;
             total-items: root.taxonomy-total;
             rows: root.taxonomy-rows;
+            ctx-visible <=> root.taxonomy-ctx-visible;
 
             go-back => { root.taxonomy-go-back(); }
             select-category(cat) => { root.taxonomy-select-category(cat); }
             set-sort-mode(m) => { root.taxonomy-set-sort(m); }
             filter-changed(f) => { root.taxonomy-filter-changed(f); }
-            tag-selected(ns, n) => { root.taxonomy-tag-selected(ns, n); }
+            tag-selected(ns, n, m) => { root.taxonomy-tag-selected(ns, n, m); }
+            copy-text(txt, lbl) => { root.detail-copy-text(txt, lbl); }
         }
 
         // 4-Tab Streamlined Settings Overlay (lazy-mounted)
@@ -523,8 +793,10 @@ export component MainWindow inherits Window {
             custom-sources: root.settings-custom-sources;
             zip-book-count: root.settings-zip-count;
             show-zip-confirm: root.settings-show-zip-confirm;
+            show-discard-confirm <=> root.settings-show-discard-confirm;
             is-scanning: root.is-scanning;
             auto-scan-on-startup <=> root.settings-auto-scan-on-startup;
+            watch-library-folders <=> root.settings-watch-library-folders;
             data-dir-path: root.settings-data-dir-path;
             has-batch-log: root.has-batch-log;
             card-density <=> root.settings-card-density;
@@ -546,21 +818,39 @@ export component MainWindow inherits Window {
             network-test-ok: root.settings-net-test-ok;
             batch-interval-preset <=> root.settings-batch-interval-preset;
             auto-fallback-ehentai <=> root.settings-auto-fallback-ehentai;
+            meta-health-api: root.settings-meta-health-api;
+            meta-health-api-ok: root.settings-meta-health-api-ok;
+            meta-health-dict: root.settings-meta-health-dict;
+            meta-health-dict-ok: root.settings-meta-health-dict-ok;
+            meta-health-offline: root.settings-meta-health-offline;
+            meta-health-offline-ok: root.settings-meta-health-offline-ok;
             default-view-mode <=> root.settings-view-mode;
             reading-direction <=> root.settings-direction;
             edge-sensitivity <=> root.settings-sensitivity;
             double-page-single-cover <=> root.settings-double-page-single-cover;
+            reader-slideshow-secs <=> root.settings-reader-slideshow-secs;
             page-cache-mb <=> root.settings-cache-mb;
             preload-pages <=> root.settings-preload-pages;
             reader-resize-filter <=> root.settings-reader-resize-filter;
             reader-upscale-small-pages <=> root.settings-reader-upscale-small-pages;
             reader-sharpen <=> root.settings-reader-sharpen;
             renderer-backend <=> root.settings-renderer-backend;
+            lan-server-enabled <=> root.settings-lan-server-enabled;
+            lan-server-bind-lan <=> root.settings-lan-server-bind-lan;
+            lan-server-port <=> root.settings-lan-server-port;
+            lan-server-token <=> root.settings-lan-server-token;
+            lan-server-running: root.settings-lan-server-running;
+            lan-server-web-url: root.settings-lan-server-web-url;
+            lan-server-opds-url: root.settings-lan-server-opds-url;
+            lan-server-status-text: root.settings-lan-server-status-text;
 
             close-settings => {
                 root.settings-show-zip-confirm = false;
+                root.settings-show-discard-confirm = false;
                 root.show-settings = false;
             }
+            request-close-settings => { root.settings-request-close(); }
+            discard-and-close-settings => { root.settings-discard-and-close(); }
             add-library-root => { root.settings-add-root(); }
             remove-library-root(id) => { root.settings-remove-root(id); }
             trigger-scan => { root.trigger-scan(); }
@@ -570,6 +860,7 @@ export component MainWindow inherits Window {
                 root.settings-confirm-zip-rename();
             }
             cancel-zip-rename => { root.settings-show-zip-confirm = false; }
+            open-duplicates-dialog => { root.settings-open-duplicates(); }
             open-data-dir => { root.settings-open-data-dir(); }
             open-batch-log => { root.open-batch-log(); }
             toggle-rebuild-thumbs => { root.settings-toggle-rebuild-thumbs(); }
@@ -581,7 +872,27 @@ export component MainWindow inherits Window {
             add-custom-source(n, u, k) => { root.settings-add-custom-source(n, u, k); }
             remove-custom-source(id) => { root.settings-remove-custom-source(id); }
             test-network-connection => { root.settings-test-network(); }
+            generate-lan-token => { root.settings-generate-lan-token(); }
+            copy-lan-text(t, l) => { root.settings-copy-lan-text(t, l); }
+            open-lan-web-url => { root.settings-open-lan-web-url(); }
             save-settings => { root.settings-save(); }
+        }
+
+        // Duplicate Book Detector Modal (#14)
+        if root.show-duplicates : DuplicatesDialogOverlay {
+            width: 100%;
+            height: 100%;
+            groups: root.duplicate-groups;
+            total-duplicate-books: root.duplicate-total-books;
+            close-dialog => { root.show-duplicates = false; }
+            open-book(id) => {
+                root.show-duplicates = false;
+                root.show-settings = false;
+                root.open-book(id);
+            }
+            open-folder(id) => { root.book-open-folder(id); }
+            remove-record(id) => { root.duplicates-remove-record(id); }
+            refresh-scan => { root.duplicates-refresh(); }
         }
     }
 

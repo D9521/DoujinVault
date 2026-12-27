@@ -1,19 +1,21 @@
 //! View B (Book Detail) controller logic: cover/page-thumb setup, collections, rating, copy helpers.
 
 use super::AppController;
-use crate::CollectionItem;
 use crate::models::decoded_to_slint_image;
 use crate::ui_helpers::{
     build_collection_rows, build_grouped_tags, format_bytes, format_unix_date,
 };
 use crate::win_platform;
 use crate::workers::{DetailThumbRequest, read_bounded_thumb_bytes};
-use doujinvault_core::archive::PagePayload;
+use crate::{CollectionItem, RelatedBookItem};
+use doujinvault_core::archive::{PagePayload, extract_page_encoded, open_book};
 use doujinvault_core::cache::{
     compute_detail_cover_width, compute_detail_page_thumb_width, decode_and_prescale,
+    decode_raw_rgba,
 };
 use doujinvault_core::metadata::online_fetcher::extract_nhentai_id;
-use doujinvault_core::model::{BookDetail, TagNamespace, TitleDisplayMode};
+use doujinvault_core::model::{BookDetail, TagNamespace};
+use doujinvault_core::scanner::set_book_cover_page;
 use slint::{Image, ModelRc, VecModel};
 use std::path::PathBuf;
 
@@ -39,14 +41,8 @@ impl AppController {
         self.pending_candidates.clear();
         self.pending_candidates_book_id = None;
 
-        let (primary_title, secondary_title) = if self.settings.title_display_mode
-            == TitleDisplayMode::PreferJapanese
-            && !detail.title_jp.trim().is_empty()
-        {
-            (detail.title_jp.clone(), detail.title.clone())
-        } else {
-            (detail.title.clone(), detail.title_jp.clone())
-        };
+        let (primary_title, secondary_title) =
+            detail.display_titles(self.settings.title_display_mode);
         self.detail_title = primary_title.clone();
         self.detail_source_url = detail.source_url.clone();
 
@@ -152,11 +148,34 @@ impl AppController {
         win.set_detail_cover(cover_img);
         win.set_detail_tag_groups(ModelRc::new(VecModel::from(tag_groups)));
         win.set_detail_collection_rows(ModelRc::new(VecModel::from(collection_rows)));
+        let related_items = self.build_related_book_items(book_id);
+        win.set_detail_related_books(ModelRc::new(VecModel::from(related_items)));
         win.set_detail_url_input(slint::SharedString::new());
         win.set_detail_show_candidates(false);
         win.set_detail_show_manual_editor(false);
+        win.set_detail_manual_editor_dirty(false);
         win.set_active_view(1);
         win.invoke_focus_main_keys();
+    }
+
+    fn build_related_book_items(&self, book_id: i64) -> Vec<RelatedBookItem> {
+        let mode = self.settings.title_display_mode;
+        self.db
+            .list_related_books(book_id, 6)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|b| {
+                let title = b.display_title(mode).to_string();
+                let (cover, _) = self.load_cover_image(b.id, &b.thumb_rel_path, 220);
+                RelatedBookItem {
+                    id: b.id as i32,
+                    title: title.into(),
+                    format_badge: b.file_format.display_badge().into(),
+                    page_count: b.page_count as i32,
+                    cover,
+                }
+            })
+            .collect()
     }
 
     fn build_detail_collection_rows(&self, member_ids: &[i64]) -> Vec<crate::CollectionRowData> {
@@ -247,6 +266,56 @@ impl AppController {
         self.refresh_sidebar();
     }
 
+    pub(super) fn create_and_attach_detail_collection(&mut self, name: &str) {
+        let Some(book_id) = self.detail_book_id else {
+            return;
+        };
+        let col_id = match self.db.create_collection(name) {
+            Ok(id) => id,
+            Err(e) => {
+                self.show_toast(&format!("建立收藏夾失敗：{e}"));
+                return;
+            }
+        };
+        if let Err(e) = self.db.add_book_to_collection(col_id, book_id) {
+            self.show_toast(&format!("加入新收藏夾失敗：{e}"));
+            return;
+        }
+        if let Ok(detail) = self.db.get_book_detail(book_id)
+            && let Some(win) = self.win.upgrade()
+        {
+            let rows = self.build_detail_collection_rows(&detail.collection_ids);
+            win.set_detail_collection_rows(ModelRc::new(VecModel::from(rows)));
+        }
+        self.grid_model.update_favorite(book_id, true);
+        self.refresh_sidebar();
+        self.show_toast(&format!("已建立收藏夾「{}」並加入此作品", name.trim()));
+    }
+
+    pub(super) fn set_detail_cover_page(&mut self, page_index: usize) {
+        let Some(book_id) = self.detail_book_id else {
+            return;
+        };
+        match set_book_cover_page(
+            &self.db,
+            book_id,
+            page_index,
+            &self.thumbs_dir,
+            self.settings.thumb_quality,
+        ) {
+            Ok(rel_path) => {
+                let target_w = compute_detail_cover_width(248, self.window_scale_factor());
+                let (cover_img, _) = self.load_cover_image(book_id, &rel_path, target_w);
+                if let Some(win) = self.win.upgrade() {
+                    win.set_detail_cover(cover_img);
+                }
+                self.grid_model.update_thumb_rel_path(book_id, rel_path);
+                self.show_toast(&format!("已將第 {} 頁設為作品封面", page_index + 1));
+            }
+            Err(e) => self.show_toast(&format!("設定封面失敗：{e}")),
+        }
+    }
+
     /// Load View B large cover from bounded disk WebP immediately; returns `(image, needs_hidpi_upgrade)`.
     fn load_cover_image(&self, book_id: i64, rel_path: &str, target_width: u32) -> (Image, bool) {
         if let Some(bytes) = read_bounded_thumb_bytes(&self.thumbs_dir, rel_path)
@@ -332,9 +401,13 @@ impl AppController {
         let Ok(detail) = self.db.get_book_detail(book_id) else {
             return;
         };
-        let mut lines = vec![format!("標題: {}", detail.title)];
-        if !detail.title_jp.is_empty() {
-            lines.push(format!("原標題: {}", detail.title_jp));
+        let display_title = detail.display_title(self.settings.title_display_mode);
+        let mut lines = vec![format!("名稱: {display_title}")];
+        if !detail.title.is_empty() && detail.title != display_title {
+            lines.push(format!("元數據標題: {}", detail.title));
+        }
+        if !detail.title_jp.is_empty() && detail.title_jp != display_title {
+            lines.push(format!("日文原標題: {}", detail.title_jp));
         }
         for (label, ns) in [
             ("作者", TagNamespace::Artist),
@@ -373,5 +446,76 @@ impl AppController {
         if win_platform::copy_text_to_clipboard(&lines.join("\r\n")) {
             self.show_toast("已複製同人本完整資訊至剪貼簿");
         }
+    }
+
+    pub(super) fn paste_clipboard_into_detail_url(&mut self, import_immediately: bool) {
+        let Some(raw) = win_platform::read_text_from_clipboard() else {
+            self.show_toast("剪貼簿中沒有可用的文字");
+            return;
+        };
+        let cleaned = raw.lines().next().unwrap_or("").trim().to_string();
+        if cleaned.is_empty() {
+            self.show_toast("剪貼簿文字為空");
+            return;
+        }
+        if let Some(win) = self.win.upgrade() {
+            win.set_detail_url_input(cleaned.clone().into());
+        }
+        if import_immediately {
+            self.start_online_import(&cleaned);
+        }
+    }
+
+    pub(super) fn copy_detail_page_image(&self, page_index: usize) {
+        let Some(book_path) = self.detail_file_path.as_ref() else {
+            return;
+        };
+        let mut container = match open_book(book_path) {
+            Ok(c) => c,
+            Err(e) => {
+                self.show_toast(&format!("開啟檔案失敗：{e}"));
+                return;
+            }
+        };
+        let payload = match container.load_page(page_index, 2400, 3400) {
+            Ok(p) => p,
+            Err(e) => {
+                self.show_toast(&format!("讀取頁面失敗：{e}"));
+                return;
+            }
+        };
+        let decoded = match decode_raw_rgba(payload) {
+            Ok(img) => img,
+            Err(e) => {
+                self.show_toast(&format!("圖片解碼失敗：{e}"));
+                return;
+            }
+        };
+        if win_platform::copy_image_rgba_to_clipboard(decoded.width, decoded.height, &decoded.rgba)
+        {
+            self.show_toast(&format!(
+                "已複製第 {} 頁圖片至剪貼簿（{}×{}）",
+                page_index + 1,
+                decoded.width,
+                decoded.height
+            ));
+        } else {
+            self.show_toast("複製圖片至剪貼簿失敗");
+        }
+    }
+
+    pub(super) fn prepare_save_detail_page(
+        &self,
+        page_index: usize,
+    ) -> Option<(PathBuf, usize, String, String)> {
+        let book_id = self.detail_book_id?;
+        let detail = self.db.get_book_detail(book_id).ok()?;
+        let book_path = PathBuf::from(&detail.file_path);
+        let (_, ext, _) = extract_page_encoded(&book_path, page_index).ok()?;
+        let stem = super::reader_extras::sanitize_filename_stem(
+            detail.display_title(self.settings.title_display_mode),
+        );
+        let default_name = format!("{stem}_p{:03}.{ext}", page_index + 1);
+        Some((book_path, page_index, default_name, ext.to_string()))
     }
 }

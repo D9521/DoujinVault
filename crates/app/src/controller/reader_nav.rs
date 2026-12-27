@@ -3,7 +3,9 @@
 use super::{AppController, with_controller};
 use crate::ui_helpers::{feedback_to_int, mode_to_int};
 use doujinvault_core::model::{ReadingDirection, ViewMode};
-use doujinvault_core::reader_nav::{NavAction, ScrollAnchor, compute_double_page_target};
+use doujinvault_core::reader_nav::{
+    NavAction, ScrollAnchor, compute_double_page_target_with_offset,
+};
 use slint::ComponentHandle;
 use std::time::Duration;
 
@@ -140,6 +142,8 @@ impl AppController {
                 let next = self.compute_reader_flip_target(true);
                 if next != self.reader.current_page {
                     self.reader_jump_to(next, anchor);
+                } else {
+                    self.handle_flip_past_last_page();
                 }
             }
             NavAction::PrevPage { anchor } => {
@@ -170,7 +174,7 @@ impl AppController {
     }
 
     pub(super) fn on_reader_edge_click(&mut self, is_right_edge: bool) {
-        let go_next = match self.settings.reading_direction {
+        let go_next = match self.reader.reading_direction {
             ReadingDirection::Rtl => !is_right_edge,
             ReadingDirection::Ltr => is_right_edge,
         };
@@ -188,6 +192,8 @@ impl AppController {
                 let target = self.compute_reader_flip_target(true);
                 if target != self.reader.current_page {
                     self.reader_jump_to(target, anchor);
+                } else {
+                    self.handle_flip_past_last_page();
                 }
             }
             NavAction::PrevPage { anchor } => {
@@ -214,16 +220,18 @@ impl AppController {
             .unwrap_or_else(|e| e.into_inner())
             .get(self.reader.current_page)
             .is_some_and(|img| img.is_wide_spread());
-        compute_double_page_target(
+        compute_double_page_target_with_offset(
             self.reader.current_page,
             self.reader.page_count,
             is_wide,
-            self.settings.double_page_single_cover,
+            self.reader.double_page_single_cover,
+            self.reader.double_page_offset,
             going_next,
         )
     }
 
     pub(super) fn reader_jump_to(&mut self, target_page: usize, anchor: ScrollAnchor) {
+        self.clear_end_of_book_prompt();
         let clamped = target_page.min(self.reader.page_count.saturating_sub(1));
         self.reader.current_page = clamped;
         self.reader.pending_anchor = anchor;
@@ -236,6 +244,9 @@ impl AppController {
             self.reader.dpi_scale = dpi;
             win.set_reader_dpi_scale(dpi);
             win.set_reader_current_page(clamped as i32);
+            win.set_reader_current_page_bookmarked(
+                self.reader.bookmarked_pages.contains(&(clamped as u32)),
+            );
         }
         self.schedule_progress_save();
 
@@ -250,21 +261,26 @@ impl AppController {
 
     pub(super) fn reader_zoom_by(&mut self, delta: f32) {
         self.reader.zoom = (self.reader.zoom + delta).clamp(0.25, 4.0);
-        self.recompute_reader_layout(false);
+        if let Some(win) = self.win.upgrade() {
+            win.set_reader_zoom(self.reader.zoom);
+        }
+        if self.reader.view_mode != ViewMode::VerticalStrip {
+            self.recompute_reader_layout(false);
+        }
         self.schedule_reader_rerender(100);
     }
 
     pub(super) fn reader_zoom_reset(&mut self) {
-        self.clear_strip_jump_state();
-        self.strip_model.set_active(false);
         self.reader.zoom = 1.0;
         self.reader.pan_x = 0.0;
-        self.reader.view_mode = ViewMode::FitWidth;
         self.reader_rerender_timer.stop();
         if let Some(win) = self.win.upgrade() {
-            win.set_reader_view_mode(0);
+            win.set_reader_zoom(1.0);
+            win.set_reader_pan_x(0.0);
         }
-        self.recompute_reader_layout(true);
+        if self.reader.view_mode != ViewMode::VerticalStrip {
+            self.recompute_reader_layout(true);
+        }
         self.dispatch_reader_load(None);
     }
 
@@ -278,7 +294,9 @@ impl AppController {
         self.reader_rerender_timer.stop();
         if let Some(win) = self.win.upgrade() {
             win.set_reader_view_mode(mode_to_int(mode));
+            win.set_reader_zoom(1.0);
         }
+        self.persist_active_book_prefs();
         if mode == ViewMode::VerticalStrip {
             self.sync_reader_viewport_from_window();
             let cur = self.reader.current_page;

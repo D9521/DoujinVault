@@ -246,3 +246,109 @@ fn archives_support_gif_bmp_tiff_decoding_and_preserve_cover_sha1() {
         assert!(thumbs_dir.join(&detail.thumb_rel_path).is_file());
     }
 }
+
+#[test]
+fn mislabeled_rar_as_cbz_and_zip_as_cbr_scan_display_sort_and_search_all_works() {
+    use doujinvault_core::model::{MetadataStatus, TitleDisplayMode};
+
+    let tmp = TempDir::new().unwrap();
+    let lib_dir = tmp.path().join("library");
+    let author_dir = lib_dir.join("黒ごま製造工場 (ごまゴリラ)");
+    let thumbs_dir = tmp.path().join("thumbs");
+    std::fs::create_dir_all(&author_dir).unwrap();
+
+    let img_a = make_solid_png(24, 32, [210, 60, 80, 255]);
+    let img_b = make_solid_png(24, 32, [60, 170, 220, 255]);
+
+    // 2 genuine ZIP .cbz + 2 RAR archives disguised with .cbz extension
+    let zip1 =
+        author_dir.join("[黒ごま製造工場 (ごまゴリラ)] 尻穴便女 堕 (オリジナル) [中国翻訳].cbz");
+    let zip2 = author_dir.join("[黒ごま製造工場 (ごまゴリラ)] 服従OL [中国翻訳].cbz");
+    let rar_as_cbz1 = author_dir.join("[黒ごま製造工場 (ごまゴリラ)] 尻穴便女 [中国翻訳].cbz");
+    let rar_as_cbz2 =
+        author_dir.join("[黒ごま製造工場 (ごまゴリラ)] 尻穴便女 痒 [DL版][個人漢化].cbz");
+    let zip_as_cbr = lib_dir.join("[OtherArtist] ZipInsideCbr.cbr");
+
+    write_cbz(&zip1, &[("01.png", &img_a), ("02.png", &img_b)]);
+    write_cbz(&zip2, &[("01.png", &img_b), ("02.png", &img_a)]);
+    std::fs::write(&rar_as_cbz1, build_minimal_rar4(&[("01.png", &img_a)])).unwrap();
+    std::fs::write(
+        &rar_as_cbz2,
+        build_minimal_rar4(&[("01.png", &img_b), ("02.png", &img_a)]),
+    )
+    .unwrap();
+    write_cbz(&zip_as_cbr, &[("01.png", &img_a)]);
+
+    let mut db = Database::open_in_memory().unwrap();
+    let report = scan_library_roots(
+        &mut db,
+        std::slice::from_ref(&lib_dir),
+        &thumbs_dir,
+        None,
+        None,
+        None,
+    )
+    .expect("scan must succeed");
+
+    assert_eq!(report.total_discovered, 5);
+    assert_eq!(report.added_or_updated, 5);
+    assert!(
+        report.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        report.warnings
+    );
+
+    // Simulate online metadata overwriting `title` to English ("Fukujuu OL") on one work
+    let (all_books, total_all) = db
+        .query_books(
+            &SearchQuery::parse("", LibraryScope::All, SortOrder::TitleAsc),
+            20,
+            0,
+        )
+        .unwrap();
+    assert_eq!(total_all, 5);
+    let ol_book = all_books
+        .iter()
+        .find(|b| b.raw_filename.contains("服従OL"))
+        .expect("服従OL book present");
+    db.apply_book_metadata(
+        ol_book.id,
+        Some("Fukujuu OL"),
+        Some("[黒ごま製造工場 (ごまゴリラ)] 服従OL [中国翻訳] [無修正]"),
+        Some("fukujuuol"),
+        Some("中"),
+        Some("https://nhentai.net/g/639524/"),
+        MetadataStatus::Tier2,
+        &[],
+        false,
+    )
+    .unwrap();
+
+    // Searching by full bracketed author name or partial author name must return all 4 works
+    for query_text in [
+        "[黒ごま製造工場 (ごまゴリラ)]",
+        "黒ごま製造工場",
+        "ごまゴリラ",
+    ] {
+        let q = SearchQuery::parse(query_text, LibraryScope::All, SortOrder::TitleAsc);
+        let (hits, total) = db.query_books(&q, 20, 0).unwrap();
+        assert_eq!(total, 4, "query `{query_text}` must return all 4 works");
+        assert_eq!(hits.len(), 4);
+
+        // OriginalFilename mode must display the original filename stem verbatim
+        for h in &hits {
+            let shown = h.display_title(TitleDisplayMode::OriginalFilename);
+            assert!(
+                shown.starts_with("[黒ごま製造工場 (ごまゴリラ)]"),
+                "expected original filename display, got `{shown}`"
+            );
+            assert!(!shown.ends_with(".cbz"));
+        }
+    }
+
+    // Detail display_titles in OriginalFilename mode keeps original filename as sole heading
+    let ol_detail = db.get_book_detail(ol_book.id).unwrap();
+    let (primary, secondary) = ol_detail.display_titles(TitleDisplayMode::OriginalFilename);
+    assert_eq!(primary, "[黒ごま製造工場 (ごまゴリラ)] 服従OL [中国翻訳]");
+    assert!(secondary.is_empty());
+}

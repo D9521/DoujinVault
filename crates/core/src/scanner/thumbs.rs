@@ -223,7 +223,15 @@ fn rebuild_single_book_thumb(
     }
 
     let payload = open_book(path)
-        .and_then(|mut container| container.cover_payload(preset.width()))
+        .and_then(|mut container| {
+            let idx =
+                (book.cover_page_index as usize).min(container.page_count().saturating_sub(1));
+            if idx == 0 {
+                container.cover_payload(preset.width())
+            } else {
+                container.load_page(idx, preset.width(), 0)
+            }
+        })
         .map_err(|e| format!("{}: {e}", path.display()))?;
 
     let cover_sha1 = compute_cover_sha1(&payload);
@@ -236,6 +244,35 @@ fn rebuild_single_book_thumb(
             .map_err(|e| format!("更新資料庫縮圖資訊失敗 {}: {e}", path.display()))?;
     }
     Ok(())
+}
+
+/// Set an arbitrary page as the book's cover thumbnail and persist `(cover_page_index, cover_sha1, thumb_rel_path)` (`#14`).
+pub fn set_book_cover_page(
+    db: &Database,
+    book_id: i64,
+    page_index: usize,
+    thumbs_dir: &Path,
+    preset: ThumbQualityPreset,
+) -> Result<String, CoreError> {
+    std::fs::create_dir_all(thumbs_dir)?;
+    let detail = db.get_book_detail(book_id)?;
+    let path = PathBuf::from(&detail.file_path);
+    let mut container = open_book(&path)?;
+    let clamped = page_index.min(container.page_count().saturating_sub(1));
+    let payload = if clamped == 0 {
+        container.cover_payload(preset.width())?
+    } else {
+        container.load_page(clamped, preset.width(), 0)?
+    };
+    let cover_sha1 = compute_cover_sha1(&payload);
+    let rel =
+        write_webp_thumbnail(&cover_sha1, payload, thumbs_dir, preset, true).ok_or_else(|| {
+            CoreError::Cache(crate::error::CacheError::WebpEncode(
+                "無法產生封面縮圖".to_string(),
+            ))
+        })?;
+    db.update_book_cover_page(book_id, clamped as u32, &cover_sha1, &rel)?;
+    Ok(rel)
 }
 
 fn emit_rebuild_progress(

@@ -1,8 +1,9 @@
-//! Unified multi-format book container abstraction (`.cbz`/`.zip`, `.cbr`/`.rar`, `.epub`, `.pdf`).
+//! Unified multi-format book container abstraction (`.cbz`/`.zip`, `.cbr`/`.rar`, `.epub`, `.pdf`, image folder).
 
 pub mod cbr_rar;
 pub mod cbz_zip;
 pub mod epub;
+pub mod folder;
 pub mod natural_sort;
 pub mod pdf;
 
@@ -50,16 +51,66 @@ pub trait BookContainer: Send {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchiveMagic {
+    Zip,
+    Rar,
+    Pdf,
+}
+
+fn detect_archive_magic(path: &Path) -> Option<ArchiveMagic> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 8];
+    let n = file.read(&mut header).ok()?;
+    if (n >= 8 && &header[..8] == b"Rar!\x1A\x07\x01\x00")
+        || (n >= 7 && &header[..7] == b"Rar!\x1A\x07\x00")
+    {
+        return Some(ArchiveMagic::Rar);
+    }
+    if n >= 4
+        && (&header[..4] == b"PK\x03\x04"
+            || &header[..4] == b"PK\x05\x06"
+            || &header[..4] == b"PK\x07\x08")
+    {
+        return Some(ArchiveMagic::Zip);
+    }
+    if n >= 5 && &header[..5] == b"%PDF-" {
+        return Some(ArchiveMagic::Pdf);
+    }
+    None
+}
+
 /// Open any supported archive/document format via unified `BookContainer` trait.
+///
+/// Inspects container magic bytes for regular files so mislabeled archives
+/// (such as RAR4/RAR5 archives saved with a `.cbz` extension or ZIP archives
+/// saved with a `.cbr` extension) open transparently.
 pub fn open_book(path: &Path) -> Result<Box<dyn BookContainer>, ArchiveError> {
     let format = BookFormat::from_path(path)
         .ok_or_else(|| ArchiveError::UnsupportedFormat(path.display().to_string()))?;
 
-    match format {
-        BookFormat::Cbz | BookFormat::Zip => Ok(Box::new(cbz_zip::CbzZipContainer::open(path)?)),
-        BookFormat::Cbr | BookFormat::Rar => Ok(Box::new(cbr_rar::CbrRarContainer::open(path)?)),
-        BookFormat::Epub => Ok(Box::new(epub::EpubContainer::open(path)?)),
-        BookFormat::Pdf => Ok(Box::new(pdf::PdfContainer::open(path)?)),
+    if format == BookFormat::Dir {
+        return Ok(Box::new(folder::FolderContainer::open(path)?));
+    }
+
+    match detect_archive_magic(path) {
+        Some(ArchiveMagic::Rar) => Ok(Box::new(cbr_rar::CbrRarContainer::open(path)?)),
+        Some(ArchiveMagic::Pdf) => Ok(Box::new(pdf::PdfContainer::open(path)?)),
+        Some(ArchiveMagic::Zip) => match format {
+            BookFormat::Epub => Ok(Box::new(epub::EpubContainer::open(path)?)),
+            _ => Ok(Box::new(cbz_zip::CbzZipContainer::open(path)?)),
+        },
+        None => match format {
+            BookFormat::Cbz | BookFormat::Zip => {
+                Ok(Box::new(cbz_zip::CbzZipContainer::open(path)?))
+            }
+            BookFormat::Cbr | BookFormat::Rar => {
+                Ok(Box::new(cbr_rar::CbrRarContainer::open(path)?))
+            }
+            BookFormat::Epub => Ok(Box::new(epub::EpubContainer::open(path)?)),
+            BookFormat::Pdf => Ok(Box::new(pdf::PdfContainer::open(path)?)),
+            BookFormat::Dir => Ok(Box::new(folder::FolderContainer::open(path)?)),
+        },
     }
 }
 
@@ -110,4 +161,52 @@ pub(crate) fn read_zip_entry_capped<R: Read>(
         )));
     }
     Ok(buf)
+}
+
+/// Detect standard image file extension & MIME type from raw encoded image magic bytes.
+pub fn sniff_image_format(bytes: &[u8]) -> (&'static str, &'static str) {
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        ("png", "image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ("jpg", "image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        ("webp", "image/webp")
+    } else if bytes.starts_with(b"GIF8") {
+        ("gif", "image/gif")
+    } else if bytes.starts_with(b"BM") {
+        ("bmp", "image/bmp")
+    } else {
+        ("png", "image/png")
+    }
+}
+
+/// Extract a single page as encoded image bytes (`(bytes, ext, mime)`) for export or HTTP streaming (`#16`, `#18`).
+pub fn extract_page_encoded(
+    book_path: &Path,
+    page_index: usize,
+) -> Result<(Vec<u8>, &'static str, &'static str), ArchiveError> {
+    let mut container = open_book(book_path)?;
+    let payload = container.load_page(page_index, 1800, 0)?;
+    match payload {
+        PagePayload::Encoded(bytes) => {
+            let (ext, mime) = sniff_image_format(&bytes);
+            Ok((bytes, ext, mime))
+        }
+        PagePayload::Rgba {
+            width,
+            height,
+            pixels,
+        } => {
+            let Some(img) = image::RgbaImage::from_raw(width, height, pixels) else {
+                return Err(ArchiveError::CorruptArchive(
+                    "無效的 RGBA 頁面像素".to_string(),
+                ));
+            };
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .map_err(|e| ArchiveError::CorruptArchive(format!("PNG 編碼失敗: {e}")))?;
+            Ok((out.into_inner(), "png", "image/png"))
+        }
+    }
 }

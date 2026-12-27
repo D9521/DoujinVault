@@ -92,6 +92,29 @@ impl Database {
         Ok(())
     }
 
+    /// Update a book's custom cover page index and regenerated thumbnail (`#14`).
+    pub fn update_book_cover_page(
+        &self,
+        book_id: i64,
+        cover_page_index: u32,
+        cover_sha1: &str,
+        thumb_rel_path: &str,
+    ) -> Result<(), DbError> {
+        self.conn.execute(
+            "UPDATE books
+             SET cover_page_index = ?1, cover_sha1 = ?2, thumb_rel_path = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![
+                i64::from(cover_page_index),
+                cover_sha1,
+                thumb_rel_path,
+                unix_now_secs(),
+                book_id
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn rename_book_path_and_format(
         &self,
         book_id: i64,

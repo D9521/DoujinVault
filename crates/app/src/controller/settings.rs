@@ -3,6 +3,7 @@
 
 use super::{AppController, PROGRESS_THROTTLE_MS, format_panic_payload, with_controller};
 use crate::ui_helpers::{format_bytes, mode_from_int, mode_to_int};
+use crate::win_platform;
 use crate::workers::ReaderCommand;
 use crate::{CustomSourceItem, LibraryRootItem, MainWindow};
 use doujinvault_core::db::Database;
@@ -18,6 +19,7 @@ use doujinvault_core::model::{
 use doujinvault_core::scanner::{
     RebuildThumbsProgress, cleanup_orphan_thumbnails, compute_thumb_cache_stats, rebuild_thumbnails,
 };
+use doujinvault_server::{LanServerHandle, ServerConfig, generate_access_token};
 use slint::{ModelRc, VecModel};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -52,6 +54,7 @@ impl AppController {
             win.set_settings_custom_sources(ModelRc::new(VecModel::from(items)));
         }
         win.set_settings_auto_scan_on_startup(self.settings.auto_scan_on_startup);
+        win.set_settings_watch_library_folders(self.settings.watch_library_folders);
         win.set_settings_data_dir_path(self.data_dir.to_string_lossy().into_owned().into());
         win.set_has_batch_log(self.batch_log_path().is_file());
 
@@ -79,12 +82,20 @@ impl AppController {
         });
         win.set_settings_sensitivity(self.settings.edge_sensitivity.to_index());
         win.set_settings_double_page_single_cover(self.settings.double_page_single_cover);
+        win.set_settings_reader_slideshow_secs(self.settings.clamped_slideshow_secs() as i32);
         win.set_settings_cache_mb(self.settings.page_cache_mb as i32);
         win.set_settings_preload_pages(self.settings.preload_pages.clamp(1, 4) as i32);
         win.set_settings_reader_resize_filter(self.settings.reader_resize_filter.to_index());
         win.set_settings_reader_upscale_small_pages(self.settings.reader_upscale_small_pages);
         win.set_settings_reader_sharpen(self.settings.reader_sharpen.to_index());
         win.set_settings_renderer_backend(self.settings.renderer_backend.to_index());
+
+        win.set_settings_lan_server_enabled(self.settings.lan_server_enabled);
+        win.set_settings_lan_server_bind_lan(self.settings.lan_server_bind_lan);
+        win.set_settings_lan_server_port(self.settings.clamped_lan_port().to_string().into());
+        win.set_settings_lan_server_token(self.settings.lan_server_token.clone().into());
+        self.sync_lan_status_to_ui(&win);
+        self.sync_metadata_health_to_ui(&win);
 
         if refresh_stats_async {
             self.refresh_thumb_cache_stats_async();
@@ -374,15 +385,18 @@ impl AppController {
     }
 
     fn read_settings_from_ui(
+        &self,
         win: &MainWindow,
         proxy_mode: ProxyMode,
         proxy_url: String,
     ) -> AppSettings {
         AppSettings {
             auto_scan_on_startup: win.get_settings_auto_scan_on_startup(),
+            watch_library_folders: win.get_settings_watch_library_folders(),
             card_density: CardDensity::from_index(win.get_settings_card_density()),
             cover_fit: CoverFit::from_index(win.get_settings_cover_fit()),
             default_sort_order: SortOrder::from_index(win.get_settings_default_sort_order()),
+            default_sort_asc: self.settings.default_sort_asc,
             title_display_mode: TitleDisplayMode::from_index(win.get_settings_title_display_mode()),
             thumb_quality: ThumbQualityPreset::from_index(win.get_settings_thumb_quality()),
             nhentai_api_key: win.get_settings_nh_api_key().trim().to_string(),
@@ -410,6 +424,44 @@ impl AppController {
             reader_upscale_small_pages: win.get_settings_reader_upscale_small_pages(),
             reader_sharpen: ReaderSharpenLevel::from_index(win.get_settings_reader_sharpen()),
             renderer_backend: RendererBackend::from_index(win.get_settings_renderer_backend()),
+            reader_show_corner_page: self.settings.reader_show_corner_page,
+            reader_strip_width_px: self.settings.reader_strip_width_px,
+            reader_slideshow_secs: win.get_settings_reader_slideshow_secs().clamp(2, 60) as u32,
+            lan_server_enabled: win.get_settings_lan_server_enabled(),
+            lan_server_port: win
+                .get_settings_lan_server_port()
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|&p| p >= 1024)
+                .unwrap_or_else(|| self.settings.clamped_lan_port()),
+            lan_server_bind_lan: win.get_settings_lan_server_bind_lan(),
+            lan_server_token: win.get_settings_lan_server_token().trim().to_string(),
+        }
+    }
+
+    pub(super) fn request_close_settings(&mut self) {
+        let Some(win) = self.win.upgrade() else {
+            return;
+        };
+        let proxy_mode = ProxyMode::from_index(win.get_settings_proxy_mode());
+        let proxy_url = win.get_settings_proxy().trim().to_string();
+        let draft = self.read_settings_from_ui(&win, proxy_mode, proxy_url);
+        if draft != self.settings {
+            win.set_settings_show_discard_confirm(true);
+            return;
+        }
+        win.set_settings_show_zip_confirm(false);
+        win.set_settings_show_discard_confirm(false);
+        win.set_show_settings(false);
+    }
+
+    pub(super) fn discard_and_close_settings(&mut self) {
+        self.sync_settings_to_ui(false);
+        if let Some(win) = self.win.upgrade() {
+            win.set_settings_show_zip_confirm(false);
+            win.set_settings_show_discard_confirm(false);
+            win.set_show_settings(false);
         }
     }
 
@@ -427,9 +479,14 @@ impl AppController {
             return;
         }
 
-        let next = Self::read_settings_from_ui(&win, proxy_mode, proxy_url);
+        let mut next = self.read_settings_from_ui(&win, proxy_mode, proxy_url);
+        if next.lan_server_enabled && next.lan_server_token.len() < 8 {
+            next.lan_server_token = generate_access_token();
+            win.set_settings_lan_server_token(next.lan_server_token.clone().into());
+        }
         if next == self.settings {
             win.set_settings_show_zip_confirm(false);
+            win.set_settings_show_discard_confirm(false);
             win.set_show_settings(false);
             self.show_toast("偏好設定未變更");
             return;
@@ -444,6 +501,7 @@ impl AppController {
         self.apply_saved_settings_live(&win, &prev);
 
         win.set_settings_show_zip_confirm(false);
+        win.set_settings_show_discard_confirm(false);
         win.set_show_settings(false);
         if self.settings.renderer_backend != prev.renderer_backend {
             self.show_toast("偏好設定已儲存（切換渲染引擎後端將於下次重啟程式後生效）");
@@ -455,9 +513,14 @@ impl AppController {
     fn apply_saved_settings_live(&mut self, win: &MainWindow, prev: &AppSettings) {
         win.set_library_card_density(self.settings.card_density.to_index());
         win.set_library_cover_fit(self.settings.cover_fit.to_index());
-        self.grid_model.set_prefer_jp_title(
-            self.settings.title_display_mode == TitleDisplayMode::PreferJapanese,
-        );
+        self.grid_model
+            .set_title_mode(self.settings.title_display_mode);
+        if self.settings.title_display_mode != prev.title_display_mode
+            && let Some(book_id) = self.detail_book_id
+            && win.get_active_view() == 1
+        {
+            self.open_book_detail(book_id);
+        }
         self.apply_grid_layout(self.last_grid_width);
 
         if self.settings.default_sort_order != prev.default_sort_order {
@@ -465,6 +528,18 @@ impl AppController {
             win.set_sort_order(self.sort.to_index());
             self.refresh_library();
         }
+        if self.settings.watch_library_folders != prev.watch_library_folders {
+            self.sync_folder_watcher();
+        }
+        if self.settings.lan_server_enabled != prev.lan_server_enabled
+            || self.settings.lan_server_port != prev.lan_server_port
+            || self.settings.lan_server_bind_lan != prev.lan_server_bind_lan
+            || self.settings.lan_server_token != prev.lan_server_token
+        {
+            self.sync_lan_server();
+        }
+        win.set_reader_slideshow_secs(self.settings.clamped_slideshow_secs() as i32);
+        self.sync_metadata_health_to_ui(win);
 
         self.reader
             .navigator
@@ -594,6 +669,111 @@ impl AppController {
         if let Err(e) = spawn_res {
             self.is_offline_matching = false;
             self.show_toast(&format!("無法啟動離線秒配執行緒：{e}"));
+        }
+    }
+
+    // ── Optional LAN Web / OPDS Streaming Server (#18) ───────────────────────
+
+    pub(super) fn sync_lan_server(&mut self) {
+        if let Some(mut old) = self.lan_server.take() {
+            old.stop();
+        }
+
+        if !self.settings.lan_server_enabled {
+            if let Some(win) = self.win.upgrade() {
+                self.sync_lan_status_to_ui(&win);
+            }
+            return;
+        }
+
+        if self.settings.lan_server_token.trim().len() < 8 {
+            self.settings.lan_server_token = generate_access_token();
+            let _ = self.db.save_settings(&self.settings);
+            if let Some(win) = self.win.upgrade() {
+                win.set_settings_lan_server_token(self.settings.lan_server_token.clone().into());
+            }
+        }
+
+        let cfg = ServerConfig {
+            db_path: self.db_path.clone(),
+            thumbs_dir: self.thumbs_dir.clone(),
+            bind_lan: self.settings.lan_server_bind_lan,
+            port: self.settings.clamped_lan_port(),
+            auth_token: self.settings.lan_server_token.clone(),
+        };
+
+        match LanServerHandle::start(cfg) {
+            Ok(handle) => {
+                self.lan_server = Some(handle);
+                if let Some(win) = self.win.upgrade() {
+                    self.sync_lan_status_to_ui(&win);
+                }
+            }
+            Err(err) => {
+                self.settings.lan_server_enabled = false;
+                let _ = self.db.save_settings(&self.settings);
+                if let Some(win) = self.win.upgrade() {
+                    win.set_settings_lan_server_enabled(false);
+                    win.set_settings_lan_server_running(false);
+                    win.set_settings_lan_server_web_url(slint::SharedString::new());
+                    win.set_settings_lan_server_opds_url(slint::SharedString::new());
+                    win.set_settings_lan_server_status_text(format!("啟動失敗：{err}").into());
+                }
+                self.show_toast(&format!("區網閱讀服務啟動失敗：{err}"));
+            }
+        }
+    }
+
+    fn sync_lan_status_to_ui(&self, win: &MainWindow) {
+        if let Some(handle) = &self.lan_server {
+            let port = handle.bound_addr().port();
+            let host = if self.settings.lan_server_bind_lan {
+                win_platform::local_lan_ipv4().unwrap_or_else(|| "127.0.0.1".to_string())
+            } else {
+                "127.0.0.1".to_string()
+            };
+            let web_url = format!("http://{host}:{port}/");
+            let opds_url = format!("http://{host}:{port}/opds");
+            let scope_label = if self.settings.lan_server_bind_lan {
+                "區域網路（同 Wi-Fi 裝置可存取）"
+            } else {
+                "僅限本機連線"
+            };
+            win.set_settings_lan_server_running(true);
+            win.set_settings_lan_server_web_url(web_url.into());
+            win.set_settings_lan_server_opds_url(opds_url.into());
+            win.set_settings_lan_server_status_text(
+                format!("已在通訊埠 {port} 監聽 — {scope_label}").into(),
+            );
+        } else {
+            win.set_settings_lan_server_running(false);
+            win.set_settings_lan_server_web_url(slint::SharedString::new());
+            win.set_settings_lan_server_opds_url(slint::SharedString::new());
+            win.set_settings_lan_server_status_text(
+                "尚未啟動（開啟下方開關並點擊「儲存並套用」即可啟用）".into(),
+            );
+        }
+    }
+
+    pub(super) fn generate_lan_token_in_ui(&self) {
+        let tok = generate_access_token();
+        if let Some(win) = self.win.upgrade() {
+            win.set_settings_lan_server_token(tok.into());
+        }
+        self.show_toast("已產生新的 24 碼隨機存取密碼（請點「儲存並套用」生效）");
+    }
+
+    pub(super) fn open_lan_web_url(&self) {
+        let Some(win) = self.win.upgrade() else {
+            return;
+        };
+        let url = win.get_settings_lan_server_web_url().to_string();
+        if url.is_empty() {
+            self.show_toast("區網閱讀服務尚未啟動");
+            return;
+        }
+        if !win_platform::open_external_url(&url) {
+            self.show_toast("無法開啟本機瀏覽器");
         }
     }
 }

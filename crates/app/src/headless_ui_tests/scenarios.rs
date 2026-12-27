@@ -485,3 +485,177 @@ pub(super) fn verify_unified_detail_scroll(
         );
     }
 }
+
+pub(super) fn verify_v1_1_ux_views(ui: &MainWindow, sw: &Rc<MinimalSoftwareWindow>) {
+    // 1. Library onboarding + FilterChips + BatchBar at 1360x860 & 960x620
+    ui.set_show_settings(false);
+    ui.set_show_duplicates(false);
+    ui.set_active_view(0);
+    ui.set_total_books(0);
+    ui.set_filtered_count(0);
+    ui.set_filter_chips(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::FilterChipItem {
+            token_index: 0,
+            raw_token: "status:unread".into(),
+            label: "狀態:未讀".into(),
+            negated: false,
+        },
+        crate::FilterChipItem {
+            token_index: 1,
+            raw_token: "-male:yaoi".into(),
+            label: "排除 男性:yaoi".into(),
+            negated: true,
+        },
+    ])));
+    ui.set_selection_mode(true);
+    ui.set_selected_count(3);
+    let lib_min = render_window_frame(sw, 960, 620);
+    assert!(lib_min.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    ui.set_selection_mode(false);
+    ui.set_selected_count(0);
+
+    // 2. Reader with Bookmark Drawer & End-of-Book Prompt at 960x620
+    ui.set_active_view(2);
+    ui.set_reader_view_mode(2);
+    ui.set_reader_double_offset(1);
+    ui.set_reader_show_drawer(true);
+    ui.set_reader_end_of_book_prompt("已到最後一頁 — 再按一次翻頁切換下一本".into());
+    ui.set_reader_bookmarks(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::BookmarkItem {
+            page_index: 4,
+            page_label: "第 5 頁".into(),
+            note: slint::SharedString::new(),
+        },
+    ])));
+    let reader_min = render_window_frame(sw, 960, 620);
+    assert!(reader_min.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    ui.set_reader_show_drawer(false);
+    ui.set_reader_end_of_book_prompt(slint::SharedString::new());
+
+    // 3. Duplicates Dialog & Settings Metadata Readiness Card at 960x620
+    ui.set_active_view(0);
+    ui.set_show_settings(true);
+    ui.set_settings_active_tab(3);
+    ui.set_settings_meta_health_api("nhentai API Key 已填入".into());
+    ui.set_settings_meta_health_api_ok(true);
+    let settings_meta = render_window_frame(sw, 960, 620);
+    assert!(
+        settings_meta
+            .iter()
+            .any(|p| p.r > 40 || p.g > 40 || p.b > 40)
+    );
+
+    ui.set_show_settings(false);
+    ui.set_show_duplicates(true);
+    ui.set_duplicate_total_books(2);
+    ui.set_duplicate_groups(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::DuplicateGroupItem {
+            reason_label: "完全相同封面（SHA-1: abcdef1234… · 2 本）".into(),
+            books: slint::ModelRc::new(slint::VecModel::from(vec![
+                crate::DuplicateBookItem {
+                    id: 1,
+                    title: "Sample A".into(),
+                    format_badge: "CBZ".into(),
+                    page_count: 24,
+                    file_path: "D:\\books\\sample_a.cbz".into(),
+                },
+                crate::DuplicateBookItem {
+                    id: 2,
+                    title: "Sample A Copy".into(),
+                    format_badge: "DIR".into(),
+                    page_count: 24,
+                    file_path: "D:\\books\\sample_a_dir".into(),
+                },
+            ])),
+        },
+    ])));
+    let dups_min = render_window_frame(sw, 960, 620);
+    assert!(dups_min.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    ui.set_show_duplicates(false);
+
+    // 4. P2 (#16/#17/#18): Smart Collections + Search History + Reader Context Menu + Remote Settings
+    ui.set_active_view(0);
+    ui.set_smart_collections(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::SmartCollectionItem {
+            id: 1,
+            name: "高分中文未讀".into(),
+            query_text: "language:chinese rating:>=4 status:unread".into(),
+        },
+    ])));
+    ui.set_search_history(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::SearchHistoryItem {
+            query: "artist:goma_gorilla".into(),
+            use_count: 3,
+        },
+        crate::SearchHistoryItem {
+            query: "status:unread rating:>=4".into(),
+            use_count: 1,
+        },
+    ])));
+    ui.set_show_search_history(true);
+    let hist_min = render_window_frame(sw, 960, 620);
+    assert!(hist_min.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    ui.set_show_search_history(false);
+
+    ui.set_active_view(2);
+    ui.set_reader_slideshow_active(true);
+    ui.set_reader_slideshow_secs(5);
+    ui.set_reader_show_context_menu(true);
+    let ctx_min = render_window_frame(sw, 960, 620);
+    assert!(ctx_min.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    ui.set_reader_show_context_menu(false);
+    ui.set_reader_slideshow_active(false);
+
+    ui.set_active_view(0);
+    ui.set_show_settings(true);
+    ui.set_settings_active_tab(4);
+    ui.set_settings_lan_server_running(true);
+    ui.set_settings_lan_server_web_url("http://192.168.1.50:8787/".into());
+    ui.set_settings_lan_server_opds_url("http://192.168.1.50:8787/opds".into());
+    ui.set_settings_lan_server_status_text("已在通訊埠 8787 監聽 — 區域網路".into());
+    let remote_min = render_window_frame(sw, 960, 620);
+    assert!(remote_min.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    ui.set_show_settings(false);
+
+    // 5. Element-specific right-click context menus across Library, Detail, and Taxonomy views
+    ui.set_active_view(0);
+    let _ = render_window_frame(sw, 1360, 860);
+    // Dispatch actual right-click inside the Library top-bar search input box to verify TextInput right-click propagation
+    let search_pos = slint::LogicalPosition::new(360.0, 29.0);
+    sw.dispatch_event(slint::platform::WindowEvent::PointerPressed {
+        position: search_pos,
+        button: slint::platform::PointerEventButton::Right,
+    });
+    sw.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+        position: search_pos,
+        button: slint::platform::PointerEventButton::Right,
+    });
+    let _ = render_window_frame(sw, 1360, 860);
+    assert_eq!(
+        ui.get_library_el_ctx_kind(),
+        6,
+        "right-clicking the search input must open search context menu (kind=6)"
+    );
+    ui.set_library_el_ctx_kind(0);
+
+    for kind in [1, 2, 3, 4, 5, 6] {
+        ui.set_library_el_ctx_kind(kind);
+        let frame = render_window_frame(sw, 960, 620);
+        assert!(frame.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    }
+    ui.set_library_el_ctx_kind(0);
+
+    ui.set_active_view(1);
+    for kind in [1, 2, 3, 4, 5, 6, 7, 8] {
+        ui.set_detail_ctx_kind(kind);
+        let frame = render_window_frame(sw, 960, 620);
+        assert!(frame.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    }
+    ui.set_detail_ctx_kind(0);
+
+    ui.set_active_view(3);
+    ui.set_taxonomy_ctx_visible(true);
+    let tax_ctx = render_window_frame(sw, 960, 620);
+    assert!(tax_ctx.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
+    ui.set_taxonomy_ctx_visible(false);
+}

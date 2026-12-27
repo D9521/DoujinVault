@@ -31,16 +31,28 @@ fn bind_library_callbacks(window: &MainWindow) {
         with_user_controller(|ctrl| ctrl.on_search_edited(&text));
     });
     window.on_search_submitted(|text| {
-        with_user_controller(|ctrl| {
-            ctrl.search_text = text.to_string();
-            ctrl.refresh_library();
-        });
+        with_user_controller(|ctrl| ctrl.submit_search(&text));
     });
     window.on_autocomplete_selected(|token| {
         with_user_controller(|ctrl| ctrl.apply_autocomplete_token(&token));
     });
+    window.on_autocomplete_confirm_index(|idx| {
+        with_user_controller(|ctrl| ctrl.confirm_autocomplete_index(idx));
+    });
     window.on_set_sort_order(|idx| {
         with_user_controller(|ctrl| ctrl.set_sort_order(idx));
+    });
+    window.on_toggle_sort_dir(|| {
+        with_user_controller(|ctrl| ctrl.toggle_sort_dir());
+    });
+    window.on_cycle_card_density(|| {
+        with_user_controller(|ctrl| ctrl.cycle_card_density());
+    });
+    window.on_toggle_cover_fit(|| {
+        with_user_controller(|ctrl| ctrl.toggle_cover_fit());
+    });
+    window.on_sidebar_toggled(|open| {
+        with_user_controller(|ctrl| ctrl.on_sidebar_toggled(open));
     });
     window.on_reset_to_home(|| {
         with_user_controller(|ctrl| ctrl.reset_to_home());
@@ -52,16 +64,26 @@ fn bind_library_callbacks(window: &MainWindow) {
         with_user_controller(|ctrl| ctrl.open_taxonomy(TaxonomyCategory::from_index(cat_idx)));
     });
     window.on_open_random_book(|| {
-        with_user_controller(|ctrl| {
-            if let Ok(Some(id)) = ctrl.db.get_random_book_id() {
-                ctrl.open_book_detail(id);
-            } else {
-                ctrl.show_toast("書庫內尚無本子可隨機推薦");
-            }
-        });
+        with_user_controller(|ctrl| ctrl.open_scoped_random_book());
     });
     window.on_trigger_scan(|| {
         with_user_controller(|ctrl| ctrl.start_background_scan());
+    });
+    window.on_onboarding_add_folder(|| {
+        let folder = win_platform::pick_folder_dialog("選擇同人本／漫畫書庫資料夾");
+        let Some(folder) = folder else {
+            return;
+        };
+        with_user_controller(|ctrl| {
+            let s = folder.to_string_lossy().into_owned();
+            if let Err(e) = ctrl.db.add_library_root(&s) {
+                ctrl.show_toast(&format!("新增書庫失敗：{e}"));
+                return;
+            }
+            ctrl.sync_settings_to_ui(false);
+            ctrl.sync_folder_watcher();
+            ctrl.start_background_scan();
+        });
     });
     window.on_toggle_batch_match(|| {
         with_user_controller(|ctrl| ctrl.toggle_batch_smart_match());
@@ -71,6 +93,9 @@ fn bind_library_callbacks(window: &MainWindow) {
     });
     window.on_retry_smart_match_not_found(|| {
         with_user_controller(|ctrl| ctrl.start_not_found_batch_job(BatchMode::SmartMultiSource));
+    });
+    window.on_batch_match_filtered(|| {
+        with_user_controller(|ctrl| ctrl.batch_match_current_filtered());
     });
     window.on_dismiss_batch_status(|| {
         with_user_controller(|ctrl| ctrl.dismiss_batch_status());
@@ -84,8 +109,39 @@ fn bind_library_callbacks(window: &MainWindow) {
     window.on_open_book(|id| {
         with_user_controller(|ctrl| ctrl.open_book_detail(id as i64));
     });
+    window.on_read_book(|id, page| {
+        with_user_controller(|ctrl| ctrl.read_book_directly(id as i64, page.max(0) as usize));
+    });
     window.on_toggle_favorite(|id| {
         with_user_controller(|ctrl| ctrl.toggle_favorite(id as i64));
+    });
+    window.on_book_add_to_collection(|book_id, col_id| {
+        with_user_controller(|ctrl| {
+            ctrl.add_single_book_to_collection(book_id as i64, col_id as i64)
+        });
+    });
+    window.on_book_set_rating(|book_id, rating| {
+        with_user_controller(|ctrl| {
+            ctrl.set_single_book_rating(book_id as i64, rating.clamp(0, 5) as u8)
+        });
+    });
+    window.on_book_copy_title(|book_id| {
+        with_user_controller(|ctrl| ctrl.copy_book_title_by_id(book_id as i64));
+    });
+    window.on_book_smart_match(|book_id| {
+        with_user_controller(|ctrl| ctrl.smart_match_single_book(book_id as i64));
+    });
+    window.on_book_edit_metadata(|book_id| {
+        with_user_controller(|ctrl| ctrl.open_book_editor_from_library(book_id as i64));
+    });
+    window.on_book_open_folder(|book_id| {
+        with_user_controller(|ctrl| ctrl.open_book_folder_by_id(book_id as i64));
+    });
+    window.on_book_remove_record(|book_id| {
+        with_user_controller(|ctrl| ctrl.remove_single_book_record(book_id as i64));
+    });
+    window.on_paste_into_search(|submit| {
+        with_user_controller(|ctrl| ctrl.paste_clipboard_into_search(submit));
     });
     window.on_create_collection(|name| {
         with_user_controller(|ctrl| {
@@ -119,8 +175,65 @@ fn bind_library_callbacks(window: &MainWindow) {
             ctrl.refresh_library();
         });
     });
-    window.on_quick_tag_clicked(|ns, name| {
-        with_user_controller(|ctrl| ctrl.apply_tag_filter(&ns, &name, 0));
+    window.on_save_smart_collection(|name| {
+        with_user_controller(|ctrl| ctrl.save_current_as_smart_collection(&name));
+    });
+    window.on_apply_smart_collection(|query| {
+        with_user_controller(|ctrl| ctrl.apply_smart_collection(&query));
+    });
+    window.on_rename_smart_collection(|id, name| {
+        with_user_controller(|ctrl| ctrl.rename_smart_collection(id as i64, &name));
+    });
+    window.on_delete_smart_collection(|id| {
+        with_user_controller(|ctrl| ctrl.delete_smart_collection(id as i64));
+    });
+    window.on_apply_search_history(|query| {
+        with_user_controller(|ctrl| ctrl.apply_search_history(&query));
+    });
+    window.on_delete_search_history(|query| {
+        with_user_controller(|ctrl| ctrl.delete_search_history(&query));
+    });
+    window.on_clear_search_history(|| {
+        with_user_controller(|ctrl| ctrl.clear_search_history());
+    });
+    window.on_quick_tag_clicked(|ns, name, mode| {
+        with_user_controller(|ctrl| ctrl.apply_tag_filter(&ns, &name, mode));
+    });
+    window.on_toggle_quick_filter(|tok| {
+        with_user_controller(|ctrl| ctrl.toggle_quick_filter(&tok));
+    });
+    window.on_remove_filter_chip(|idx| {
+        with_user_controller(|ctrl| ctrl.remove_filter_chip(idx));
+    });
+    window.on_toggle_filter_chip_negation(|idx| {
+        with_user_controller(|ctrl| ctrl.toggle_filter_chip_negation(idx));
+    });
+    window.on_toggle_selection_mode(|| {
+        with_user_controller(|ctrl| ctrl.toggle_selection_mode());
+    });
+    window.on_toggle_book_select(|book_id, shift| {
+        with_user_controller(|ctrl| ctrl.toggle_book_select(book_id as i64, shift));
+    });
+    window.on_select_all_visible(|| {
+        with_user_controller(|ctrl| ctrl.select_all_visible());
+    });
+    window.on_clear_selection(|| {
+        with_user_controller(|ctrl| ctrl.clear_selection());
+    });
+    window.on_batch_add_collection(|col_id| {
+        with_user_controller(|ctrl| ctrl.batch_add_selected_to_collection(col_id as i64));
+    });
+    window.on_batch_set_rating(|rating| {
+        with_user_controller(|ctrl| ctrl.batch_set_selected_rating(rating.clamp(0, 5) as u8));
+    });
+    window.on_batch_add_tag(|raw| {
+        with_user_controller(|ctrl| ctrl.batch_add_tag_to_selected(&raw));
+    });
+    window.on_batch_match_selected(|| {
+        with_user_controller(|ctrl| ctrl.batch_match_selected_books());
+    });
+    window.on_batch_remove_records(|| {
+        with_user_controller(|ctrl| ctrl.batch_remove_selected_records());
     });
     window.on_grid_width_changed(|w| {
         with_user_controller(|ctrl| ctrl.apply_grid_layout(w));
@@ -157,8 +270,8 @@ fn bind_taxonomy_callbacks(window: &MainWindow) {
             ctrl.refresh_taxonomy_view();
         });
     });
-    window.on_taxonomy_tag_selected(|ns, name| {
-        with_user_controller(|ctrl| ctrl.apply_tag_filter(&ns, &name, 0));
+    window.on_taxonomy_tag_selected(|ns, name, mode| {
+        with_user_controller(|ctrl| ctrl.apply_tag_filter(&ns, &name, mode));
     });
 }
 
@@ -213,6 +326,37 @@ fn bind_detail_callbacks(window: &MainWindow) {
     });
     window.on_detail_toggle_collection(|col_id| {
         with_user_controller(|ctrl| ctrl.toggle_detail_collection(col_id as i64));
+    });
+    window.on_detail_create_and_attach_collection(|name| {
+        with_user_controller(|ctrl| ctrl.create_and_attach_detail_collection(&name));
+    });
+    window.on_detail_set_cover_page(|page_idx| {
+        with_user_controller(|ctrl| ctrl.set_detail_cover_page(page_idx.max(0) as usize));
+    });
+    window.on_detail_copy_page_image(|page_idx| {
+        with_user_controller(|ctrl| ctrl.copy_detail_page_image(page_idx.max(0) as usize));
+    });
+    window.on_detail_save_page_image(|page_idx| {
+        let mut prepared = None;
+        with_user_controller(|ctrl| {
+            prepared = ctrl.prepare_save_detail_page(page_idx.max(0) as usize);
+        });
+        let Some((book_path, idx, default_name, ext)) = prepared else {
+            with_user_controller(|ctrl| ctrl.show_toast("無法讀取該頁面圖片"));
+            return;
+        };
+        let filter_spec = format!("*.{ext};*.jpg;*.png;*.webp");
+        let dest =
+            win_platform::save_file_dialog("另存頁面圖片", &default_name, "圖片檔案", &filter_spec);
+        let Some(dest) = dest else {
+            return;
+        };
+        with_user_controller(|ctrl| {
+            ctrl.execute_save_current_page(&book_path, idx, &dest);
+        });
+    });
+    window.on_detail_paste_url(|import_now| {
+        with_user_controller(|ctrl| ctrl.paste_clipboard_into_detail_url(import_now));
     });
     window.on_detail_open_folder(|| {
         with_user_controller(|ctrl| {
@@ -339,8 +483,82 @@ fn bind_reader_callbacks(window: &MainWindow) {
             ctrl.reader_jump_to(page.max(0) as usize, ScrollAnchor::Top);
         });
     });
+    window.on_reader_jump_page_text(|raw| {
+        with_user_controller(|ctrl| ctrl.reader_jump_page_text(&raw));
+    });
     window.on_reader_strip_scrolled(|scroll_y, list_content_h| {
         with_user_controller(|ctrl| ctrl.on_reader_strip_scrolled(scroll_y, list_content_h));
+    });
+    window.on_reader_set_rating(|rating| {
+        with_user_controller(|ctrl| ctrl.reader_set_rating(rating.clamp(0, 5) as u8));
+    });
+    window.on_reader_toggle_favorite(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_favorite());
+    });
+    window.on_reader_navigate_prev_book(|| {
+        with_user_controller(|ctrl| ctrl.reader_navigate_adjacent_book(false));
+    });
+    window.on_reader_navigate_next_book(|| {
+        with_user_controller(|ctrl| ctrl.reader_navigate_adjacent_book(true));
+    });
+    window.on_reader_toggle_direction(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_direction());
+    });
+    window.on_reader_toggle_double_offset(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_double_offset());
+    });
+    window.on_reader_toggle_single_cover(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_single_cover());
+    });
+    window.on_reader_cycle_strip_width(|| {
+        with_user_controller(|ctrl| ctrl.reader_cycle_strip_width());
+    });
+    window.on_reader_toggle_corner_page(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_corner_page());
+    });
+    window.on_reader_toggle_slideshow(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_slideshow());
+    });
+    window.on_reader_set_slideshow_secs(|secs| {
+        with_user_controller(|ctrl| ctrl.reader_set_slideshow_secs(secs.clamp(2, 60) as u32));
+    });
+    window.on_reader_save_current_page(|| {
+        let mut prepared = None;
+        with_user_controller(|ctrl| {
+            prepared = ctrl.prepare_save_current_page();
+        });
+        let Some((book_path, page_idx, default_name, ext)) = prepared else {
+            with_user_controller(|ctrl| ctrl.show_toast("無法讀取目前頁面圖片"));
+            return;
+        };
+        let filter_spec = format!("*.{ext};*.jpg;*.png;*.webp");
+        let dest = win_platform::save_file_dialog(
+            "另存目前頁面圖片",
+            &default_name,
+            "圖片檔案",
+            &filter_spec,
+        );
+        let Some(dest) = dest else {
+            return;
+        };
+        with_user_controller(|ctrl| {
+            ctrl.execute_save_current_page(&book_path, page_idx, &dest);
+        });
+    });
+    window.on_reader_copy_current_page(|| {
+        with_user_controller(|ctrl| ctrl.reader_copy_current_page_image());
+    });
+    window.on_reader_toggle_bookmark(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_bookmark());
+    });
+    window.on_reader_remove_bookmark(|page| {
+        with_user_controller(|ctrl| ctrl.reader_remove_bookmark(page.max(0) as u32));
+    });
+    window.on_reader_toggle_drawer(|| {
+        with_user_controller(|ctrl| ctrl.reader_toggle_drawer());
+    });
+    window.on_reader_drawer_scrolled(|sy, vh| {
+        with_user_controller(|ctrl| ctrl.on_reader_drawer_scrolled(sy, vh));
     });
     window.on_reader_exit(|| {
         with_user_controller(|ctrl| ctrl.exit_reader());
@@ -350,6 +568,12 @@ fn bind_reader_callbacks(window: &MainWindow) {
 fn bind_settings_callbacks(window: &MainWindow) {
     window.on_settings_opened(|| {
         with_user_controller(|ctrl| ctrl.sync_settings_to_ui(true));
+    });
+    window.on_settings_request_close(|| {
+        with_user_controller(|ctrl| ctrl.request_close_settings());
+    });
+    window.on_settings_discard_and_close(|| {
+        with_user_controller(|ctrl| ctrl.discard_and_close_settings());
     });
     // Modal COM dialogs pump a nested Win32 message loop; always run them OUTSIDE
     // `with_controller` so background `invoke_from_event_loop` completions never hit RefCell borrow failure.
@@ -364,7 +588,9 @@ fn bind_settings_callbacks(window: &MainWindow) {
                 ctrl.show_toast(&format!("新增書庫失敗：{e}"));
             } else {
                 ctrl.sync_settings_to_ui(false);
-                ctrl.show_toast("已新增書庫資料夾，點擊「立即掃描」開始匯入");
+                ctrl.sync_folder_watcher();
+                ctrl.show_toast("已新增書庫資料夾，正在自動掃描...");
+                ctrl.start_background_scan();
             }
         });
     });
@@ -375,7 +601,17 @@ fn bind_settings_callbacks(window: &MainWindow) {
                 return;
             }
             ctrl.sync_settings_to_ui(false);
+            ctrl.sync_folder_watcher();
         });
+    });
+    window.on_settings_open_duplicates(|| {
+        with_user_controller(|ctrl| ctrl.open_duplicates_dialog());
+    });
+    window.on_duplicates_refresh(|| {
+        with_user_controller(|ctrl| ctrl.refresh_duplicates_dialog());
+    });
+    window.on_duplicates_remove_record(|id| {
+        with_user_controller(|ctrl| ctrl.remove_duplicate_book_record(id as i64));
     });
     window.on_settings_request_zip_rename(|| {
         with_user_controller(|ctrl| {
@@ -480,6 +716,21 @@ fn bind_settings_callbacks(window: &MainWindow) {
     });
     window.on_settings_test_network(|| {
         with_user_controller(|ctrl| ctrl.test_network_from_settings());
+    });
+    window.on_settings_generate_lan_token(|| {
+        with_user_controller(|ctrl| ctrl.generate_lan_token_in_ui());
+    });
+    window.on_settings_copy_lan_text(|text, label| {
+        with_user_controller(|ctrl| {
+            if text.trim().is_empty() {
+                ctrl.show_toast(&format!("{label}目前為空"));
+            } else {
+                ctrl.copy_text_with_toast(&text, &label);
+            }
+        });
+    });
+    window.on_settings_open_lan_web_url(|| {
+        with_user_controller(|ctrl| ctrl.open_lan_web_url());
     });
     window.on_settings_save(|| {
         with_user_controller(|ctrl| ctrl.save_settings_from_ui());

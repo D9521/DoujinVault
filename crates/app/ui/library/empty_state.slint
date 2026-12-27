@@ -1,0 +1,61 @@
+// Onboarding empty-library & empty-filter states for View A (#1).
+
+import { Tokens } from "../tokens.slint";
+import { ActionButton } from "../components.slint";
+
+export component LibraryEmptyState inherits Rectangle {
+    in property <int> total-books: 0;
+    callback add-folder-and-scan();
+    callback reset-filters();
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        padding: 24px;
+
+        Text {
+            text: root.total-books == 0 ? "歡迎使用 DoujinVault" : "找不到符合目前條件的作品";
+            color: Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: 20px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: root.total-books == 0
+                ? "選擇存放漫畫或同人本的資料夾，或直接將資料夾／漫畫檔拖放進此視窗即可入庫（預設嚴格唯讀，不改動原檔）。"
+                : "請嘗試簡化關鍵字、取消快速篩選或移除排除標籤。";
+            color: Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-md;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        if root.total-books == 0 : Text {
+            text: "支援格式：圖片資料夾（散圖本）、.cbz、.zip、.cbr、.rar、.epub、選配 .pdf";
+            color: Tokens.text-muted;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            height: 36px;
+            alignment: center;
+            spacing: 10px;
+            if root.total-books == 0 : ActionButton {
+                label: "+ 選擇漫畫資料夾並立即掃描";
+                primary: true;
+                clicked => { root.add-folder-and-scan(); }
+            }
+            if root.total-books > 0 : ActionButton {
+                label: "重置所有篩選條件";
+                primary: false;
+                clicked => { root.reset-filters(); }
+            }
+        }
+    }
+}

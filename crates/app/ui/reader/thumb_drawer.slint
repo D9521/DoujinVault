@@ -1,0 +1,259 @@
+// Slide-over In-Reader Thumbnail & Page-Bookmark Drawer (#11).
+
+import { Tokens, PageThumbRow, PageThumbSlot, BookmarkItem } from "../tokens.slint";
+import { CloseButton } from "../components.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component DrawerThumbCell inherits Rectangle {
+    in property <PageThumbSlot> slot;
+    in property <int> current-page: 0;
+    callback jump-page(int);
+
+    height: 152px;
+    border-radius: Tokens.radius-sm;
+    background: !slot.valid ? transparent : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+    border-width: slot.valid ? (slot.page-index == root.current-page ? 2px : 1px) : 0px;
+    border-color: slot.page-index == root.current-page ? Tokens.accent : (ta.has-hover ? Tokens.accent : Tokens.border);
+    clip: true;
+
+    if slot.valid : VerticalLayout {
+        Rectangle {
+            height: 126px;
+            background: #141419;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.slot.thumb;
+                image-fit: contain;
+            }
+        }
+        Rectangle {
+            height: 26px;
+            Text {
+                text: root.slot.page-label;
+                color: slot.page-index == root.current-page ? Tokens.accent : Tokens.text-secondary;
+                font-family: Tokens.font-family;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.slot.valid;
+        mouse-cursor: root.slot.valid ? pointer : default;
+        clicked => {
+            if (root.slot.valid) {
+                root.jump-page(root.slot.page-index);
+            }
+        }
+    }
+}
+
+export component ReaderThumbDrawer inherits Rectangle {
+    in property <int> current-page: 0;
+    in property <[PageThumbRow]> thumb-rows;
+    in property <[BookmarkItem]> bookmarks;
+    in-out property <int> active-tab: 0; // 0=Thumbs, 1=Bookmarks
+
+    callback close-drawer();
+    callback jump-to-page(int);
+    callback toggle-current-bookmark();
+    callback remove-bookmark(int);
+    callback drawer-scrolled(float, float);
+
+    width: 320px;
+    background: #14141AF5;
+    border-width: 1px;
+    border-color: Tokens.border;
+
+    TouchArea {}
+
+    VerticalLayout {
+        // Header (48px strictly centered)
+        Rectangle {
+            height: 48px;
+            background: Tokens.bg-sidebar;
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                alignment: center;
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 6px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        border-radius: Tokens.radius-sm;
+                        background: root.active-tab == 0 ? Tokens.accent-soft : (t0-ta.has-hover ? Tokens.bg-hover : transparent);
+                        border-width: 1px;
+                        border-color: root.active-tab == 0 ? Tokens.accent : Tokens.border;
+                        Text {
+                            text: "頁碼縮圖";
+                            color: root.active-tab == 0 ? Tokens.accent : Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        t0-ta := TouchArea { mouse-cursor: pointer; clicked => { root.active-tab = 0; } }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        border-radius: Tokens.radius-sm;
+                        background: root.active-tab == 1 ? Tokens.accent-soft : (t1-ta.has-hover ? Tokens.bg-hover : transparent);
+                        border-width: 1px;
+                        border-color: root.active-tab == 1 ? Tokens.accent : Tokens.border;
+                        Text {
+                            text: "書籤 (" + root.bookmarks.length + ")";
+                            color: root.active-tab == 1 ? Tokens.accent : Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        t1-ta := TouchArea { mouse-cursor: pointer; clicked => { root.active-tab = 1; } }
+                    }
+
+                    CloseButton { clicked => { root.close-drawer(); } }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Tokens.border; }
+
+        // Tab 0: Thumbnail Preview Grid (reuses DetailThumbRowModel 6 slots as 2 rows of 3)
+        if root.active-tab == 0 : ScrollView {
+            vertical-stretch: 1;
+            scrolled => {
+                root.drawer-scrolled(-self.content-y / 1px, self.visible-height / 1px);
+            }
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                alignment: start;
+                for row in root.thumb-rows : VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        DrawerThumbCell { horizontal-stretch: 1; slot: row.s0; current-page: root.current-page; jump-page(p) => { root.jump-to-page(p); } }
+                        DrawerThumbCell { horizontal-stretch: 1; slot: row.s1; current-page: root.current-page; jump-page(p) => { root.jump-to-page(p); } }
+                        DrawerThumbCell { horizontal-stretch: 1; slot: row.s2; current-page: root.current-page; jump-page(p) => { root.jump-to-page(p); } }
+                    }
+                    if row.s3.valid : HorizontalLayout {
+                        spacing: 6px;
+                        DrawerThumbCell { horizontal-stretch: 1; slot: row.s3; current-page: root.current-page; jump-page(p) => { root.jump-to-page(p); } }
+                        DrawerThumbCell { horizontal-stretch: 1; slot: row.s4; current-page: root.current-page; jump-page(p) => { root.jump-to-page(p); } }
+                        DrawerThumbCell { horizontal-stretch: 1; slot: row.s5; current-page: root.current-page; jump-page(p) => { root.jump-to-page(p); } }
+                    }
+                }
+            }
+        }
+
+        // Tab 1: Single-Page Bookmarks
+        if root.active-tab == 1 : VerticalLayout {
+            vertical-stretch: 1;
+            padding: 10px;
+            spacing: 8px;
+
+            Rectangle {
+                height: 34px;
+                border-radius: Tokens.radius-sm;
+                background: addbm-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+                Text {
+                    text: "★ 標記／取消目前頁（第 " + (root.current-page + 1) + " 頁）";
+                    color: #FFFFFF;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                addbm-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-current-bookmark(); }
+                }
+            }
+
+            if root.bookmarks.length == 0 : Rectangle {
+                vertical-stretch: 1;
+                Text {
+                    text: "此本尚未加入單頁書籤\n按鍵盤 B 或點上方按鈕即可標記精彩頁";
+                    color: Tokens.text-muted;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.bookmarks.length > 0 : ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for bm in root.bookmarks : Rectangle {
+                        height: 38px;
+                        border-radius: Tokens.radius-sm;
+                        background: bm.page-index == root.current-page
+                            ? Tokens.accent-soft
+                            : (bm-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+                        border-width: 1px;
+                        border-color: bm.page-index == root.current-page ? Tokens.accent : Tokens.border;
+
+                        bm-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.jump-to-page(bm.page-index); }
+                        }
+
+                        VerticalLayout {
+                            padding-left: 10px;
+                            padding-right: 8px;
+                            alignment: center;
+                            HorizontalLayout {
+                                height: 24px;
+                                spacing: 8px;
+                                Text {
+                                    text: "★ " + bm.page-label;
+                                    color: Tokens.text-primary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Rectangle {
+                                    width: 44px;
+                                    height: 24px;
+                                    border-radius: 4px;
+                                    background: rm-bm-ta.has-hover ? #4A2028 : transparent;
+                                    Text {
+                                        text: "移除";
+                                        color: Tokens.accent;
+                                        font-family: Tokens.font-family;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    rm-bm-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.remove-bookmark(bm.page-index); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

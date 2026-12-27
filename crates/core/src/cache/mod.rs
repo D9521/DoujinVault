@@ -20,6 +20,7 @@ pub use layout::{
     ReaderPageLayout, ReaderRenderConfig, VERTICAL_STRIP_MAX_WIDTH_PX, cap_render_dims_for_budget,
     compute_detail_cover_width, compute_detail_page_thumb_width, compute_grid_thumb_decode_width,
     compute_prescale_width, compute_reader_page_layout,
+    compute_reader_page_layout_with_strip_width,
 };
 pub use lru::{
     DecodedImage, GenerationCounter, PageCache, PageRenderKey, ThumbCache, plan_preload_indices,

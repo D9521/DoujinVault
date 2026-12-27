@@ -44,15 +44,16 @@ export component SettingsTabAppearance inherits VerticalLayout {
     SettingRow {
         label: "預設標題顯示";
         label-width: 126px;
-        OptionPill { label: "標準標題"; active: root.title-display-mode == 0; clicked => { root.title-display-mode = 0; } }
-        OptionPill { label: "優先日文原標題"; active: root.title-display-mode == 1; clicked => { root.title-display-mode = 1; } }
+        OptionPill { label: "原始檔名"; active: root.title-display-mode == 0; clicked => { root.title-display-mode = 0; } }
+        OptionPill { label: "元數據標題"; active: root.title-display-mode == 1; clicked => { root.title-display-mode = 1; } }
+        OptionPill { label: "優先日文原標題"; active: root.title-display-mode == 2; clicked => { root.title-display-mode = 2; } }
     }
 
     SettingRow {
         label: "預設排序方式";
         label-width: 126px;
         OptionPill { label: "最近匯入"; active: root.default-sort-order == 0; clicked => { root.default-sort-order = 0; } }
-        OptionPill { label: "標題"; active: root.default-sort-order == 1; clicked => { root.default-sort-order = 1; } }
+        OptionPill { label: "檔名"; active: root.default-sort-order == 1; clicked => { root.default-sort-order = 1; } }
         OptionPill { label: "頁數"; active: root.default-sort-order == 2; clicked => { root.default-sort-order = 2; } }
         OptionPill { label: "評分"; active: root.default-sort-order == 3; clicked => { root.default-sort-order = 3; } }
         OptionPill { label: "最近閱讀"; active: root.default-sort-order == 4; clicked => { root.default-sort-order = 4; } }

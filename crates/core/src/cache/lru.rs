@@ -348,6 +348,13 @@ impl ThumbCache {
         Some(img)
     }
 
+    pub fn remove(&mut self, book_id: i64) {
+        if let Some(prev) = self.entries.remove(&book_id) {
+            self.current_bytes = self.current_bytes.saturating_sub(prev.byte_size());
+            self.lru_order.retain(|&k| k != book_id);
+        }
+    }
+
     pub fn insert(&mut self, book_id: i64, img: DecodedImage) {
         let new_bytes = img.byte_size();
         if let Some(prev) = self.entries.remove(&book_id) {

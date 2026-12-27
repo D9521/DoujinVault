@@ -219,3 +219,87 @@ export component ToastBanner inherits Rectangle {
         clicked => { root.dismissed(); }
     }
 }
+
+export component ConfirmDiscardDialog inherits Rectangle {
+    in property <string> title: "尚有未儲存的變更";
+    in property <string> body: "關閉將會遺失目前修改的內容，確定要放棄變更嗎？";
+    callback keep-editing();
+    callback save-and-close();
+    callback discard-and-close();
+
+    background: #000000AA;
+
+    TouchArea {
+        clicked => { root.keep-editing(); }
+    }
+
+    Rectangle {
+        width: Math.min(440px, parent.width - 40px);
+        height: 184px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-lg;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            Rectangle {
+                height: 48px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    alignment: center;
+                    Text {
+                        text: root.title;
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-lg;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            VerticalLayout {
+                vertical-stretch: 1;
+                padding-left: 18px;
+                padding-right: 18px;
+                alignment: center;
+                Text {
+                    text: root.body;
+                    color: Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    wrap: word-wrap;
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            Rectangle {
+                height: 56px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 34px;
+                        spacing: 8px;
+                        alignment: end;
+                        OptionPill { label: "繼續編輯"; active: false; clicked => { root.keep-editing(); } }
+                        OptionPill { label: "放棄變更"; active: true; danger: true; clicked => { root.discard-and-close(); } }
+                        OptionPill { label: "儲存並關閉"; active: true; clicked => { root.save-and-close(); } }
+                    }
+                }
+            }
+        }
+    }
+}

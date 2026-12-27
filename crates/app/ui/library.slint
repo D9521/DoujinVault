@@ -1,17 +1,26 @@
-// View A: nhentai-inspired Dark Library Home assembling TopBar, Sidebar, Grid & Dropdowns.
+// View A: nhentai-inspired Dark Library Home assembling TopBar, Sidebar, FilterBar, Grid, BatchBar & ContextMenu.
 
-import { Tokens, GridRowData, CollectionItem, AutocompleteItem, TagChipData } from "tokens.slint";
+import { Tokens, GridRowData, CollectionItem, SmartCollectionItem, SearchHistoryItem, AutocompleteItem, TagChipData, FilterChipItem } from "tokens.slint";
 import { CloseIcon } from "icons.slint";
 import { BookCard } from "library/book_card.slint";
 import { LibraryTopBar } from "library/top_bar.slint";
 import { LibrarySidebar } from "library/sidebar.slint";
+import { LibraryFilterBar } from "library/filter_bar.slint";
+import { LibraryBatchBar } from "library/batch_bar.slint";
+import { BookContextMenu } from "library/context_menu.slint";
+import { LibraryElementContextMenu } from "library/element_menus.slint";
+import { LibraryEmptyState } from "library/empty_state.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 
 export component LibraryView inherits Rectangle {
     in-out property <string> search-text;
     in property <[AutocompleteItem]> autocomplete-items;
+    in property <[SearchHistoryItem]> search-history;
     in-out property <bool> show-autocomplete: false;
+    in-out property <bool> show-search-history: false;
+    in-out property <int> autocomplete-index: -1;
     in property <int> sort-order: 0;       // 0=Imported, 1=Title, 2=Pages, 3=Rating, 4=Recent
+    in property <bool> sort-asc: false;
     in property <int> active-scope: 0;     // 0=All, 1=Recent, 2=Unmatched, 3=Collection, 4=NotFoundOnNhentai
     in property <int> active-collection-id: -1;
     in-out property <bool> sidebar-open: true;
@@ -30,13 +39,18 @@ export component LibraryView inherits Rectangle {
     in property <bool> has-batch-log: false;
 
     in property <[CollectionItem]> collections;
+    in property <[SmartCollectionItem]> smart-collections;
     in property <[TagChipData]> popular-parodies;
     in property <[TagChipData]> popular-artists;
     in property <[TagChipData]> popular-languages;
+    in property <[FilterChipItem]> filter-chips;
     in property <[GridRowData]> grid-rows;
     in property <int> grid-columns: 5;
     in property <int> card-density: 1;
     in property <int> cover-fit: 0;
+
+    in property <bool> selection-mode: false;
+    in property <int> selected-count: 0;
 
     in-out property <bool> show-sort-menu: false;
     in-out property <string> new-collection-name: "";
@@ -44,37 +58,110 @@ export component LibraryView inherits Rectangle {
     in-out property <int> renaming-collection-id: -1;
     in-out property <string> rename-collection-text: "";
     in-out property <int> deleting-collection-id: -1;
+    in-out property <int> renaming-smart-id: -1;
+    in-out property <string> rename-smart-text: "";
+    in-out property <int> deleting-smart-id: -1;
+
+    // BookCard context menu state
+    property <bool> ctx-visible: false;
+    property <int> ctx-book-id: -1;
+    property <int> ctx-last-read-page: 0;
+    property <bool> ctx-is-favorited: false;
+    property <int> ctx-rating: 0;
+    property <bool> ctx-is-selected: false;
+    property <length> ctx-x: 100px;
+    property <length> ctx-y: 100px;
+
+    // Element-specific context menu state (1=Grid, 2=Col, 3=Smart, 4=Tag, 5=FilterChip, 6=Search)
+    in-out property <int> el-ctx-kind: 0;
+    property <length> el-ctx-x: 100px;
+    property <length> el-ctx-y: 100px;
+    property <int> el-ctx-id: -1;
+    property <string> el-ctx-label: "";
+    property <string> el-ctx-value: "";
+    property <string> el-ctx-ns: "";
+    property <bool> el-ctx-negated: false;
 
     callback search-edited(string);
     callback search-submitted(string);
     callback autocomplete-selected(string);
+    callback autocomplete-confirm-index(int);
     callback set-sort-order(int);
+    callback toggle-sort-dir();
+    callback cycle-card-density();
+    callback toggle-cover-fit();
+    callback sidebar-toggled(bool);
     callback reset-to-home();
     callback set-scope(int, int);
     callback open-taxonomy(int);
     callback open-random-book();
     callback trigger-scan();
+    callback onboarding-add-folder();
     callback toggle-batch-match();
     callback batch-match-not-found();
     callback retry-smart-match-not-found();
+    callback batch-match-filtered();
     callback dismiss-batch-status();
     callback open-batch-log();
     callback copy-batch-status();
     callback open-settings();
     callback open-book(int);
+    callback read-book(int, int);
     callback toggle-favorite(int);
+    callback book-add-to-collection(int, int);
+    callback book-set-rating(int, int);
+    callback book-copy-title(int);
+    callback book-smart-match(int);
+    callback book-edit-metadata(int);
+    callback book-open-folder(int);
+    callback book-remove-record(int);
+    callback copy-text(string, string);
+    callback paste-into-search(bool);
     callback create-collection(string);
     callback rename-collection(int, string);
     callback delete-collection(int);
-    callback quick-tag-clicked(string, string);
+    callback save-smart-collection(string);
+    callback apply-smart-collection(string);
+    callback rename-smart-collection(int, string);
+    callback delete-smart-collection(int);
+    callback apply-search-history(string);
+    callback delete-search-history(string);
+    callback clear-search-history();
+    callback quick-tag-clicked(string, string, int);
+    callback toggle-quick-filter(string);
+    callback remove-filter-chip(int);
+    callback toggle-filter-chip-negation(int);
+    callback toggle-selection-mode();
+    callback toggle-book-select(int, bool);
+    callback select-all-visible();
+    callback clear-selection();
+    callback batch-add-collection(int);
+    callback batch-set-rating(int);
+    callback batch-add-tag(string);
+    callback batch-match-selected();
+    callback batch-remove-records();
     callback grid-width-changed(int);
 
+    public function focus-search() {
+        top-bar.focus-search();
+    }
+
     public function dismiss-popups() -> bool {
-        if (root.show-autocomplete || root.show-sort-menu || root.deleting-collection-id >= 0 || root.renaming-collection-id >= 0) {
+        if (root.ctx-visible || root.el-ctx-kind > 0 || root.show-autocomplete || root.show-search-history || root.show-sort-menu || root.deleting-collection-id >= 0 || root.renaming-collection-id >= 0 || root.deleting-smart-id >= 0 || root.renaming-smart-id >= 0) {
+            root.ctx-visible = false;
+            root.el-ctx-kind = 0;
             root.show-autocomplete = false;
+            root.show-search-history = false;
+            root.autocomplete-index = -1;
             root.show-sort-menu = false;
             root.deleting-collection-id = -1;
             root.renaming-collection-id = -1;
+            root.deleting-smart-id = -1;
+            root.renaming-smart-id = -1;
+            return true;
+        }
+        if (root.selection-mode || root.selected-count > 0) {
+            root.clear-selection();
             return true;
         }
         return false;
@@ -83,17 +170,31 @@ export component LibraryView inherits Rectangle {
     background: Tokens.bg-window;
 
     VerticalLayout {
-        LibraryTopBar {
+        top-bar := LibraryTopBar {
             search-text <=> root.search-text;
             show-autocomplete <=> root.show-autocomplete;
+            show-search-history <=> root.show-search-history;
+            search-history-count: root.search-history.length;
+            autocomplete-index <=> root.autocomplete-index;
+            autocomplete-count: root.autocomplete-items.length;
             show-sort-menu <=> root.show-sort-menu;
             sort-order: root.sort-order;
             is-scanning: root.is-scanning;
 
-            toggle-sidebar => { root.sidebar-open = !root.sidebar-open; }
+            toggle-sidebar => {
+                root.sidebar-open = !root.sidebar-open;
+                root.sidebar-toggled(root.sidebar-open);
+            }
             reset-to-home => { root.reset-to-home(); }
             search-edited(t) => { root.search-edited(t); }
             search-submitted(t) => { root.search-submitted(t); }
+            search-context-menu(ax, ay) => {
+                root.ctx-visible = false;
+                root.el-ctx-x = ax;
+                root.el-ctx-y = ay;
+                root.el-ctx-kind = 6;
+            }
+            autocomplete-confirm-index(i) => { root.autocomplete-confirm-index(i); }
             open-random-book => { root.open-random-book(); }
             open-taxonomy(c) => { root.open-taxonomy(c); }
             trigger-scan => { root.trigger-scan(); }
@@ -113,6 +214,8 @@ export component LibraryView inherits Rectangle {
                 unmatched-books: root.unmatched-books;
                 not-found-books: root.not-found-books;
                 collections: root.collections;
+                smart-collections: root.smart-collections;
+                active-search-text: root.search-text;
                 popular-languages: root.popular-languages;
                 popular-parodies: root.popular-parodies;
                 popular-artists: root.popular-artists;
@@ -121,17 +224,48 @@ export component LibraryView inherits Rectangle {
                 renaming-collection-id <=> root.renaming-collection-id;
                 rename-collection-text <=> root.rename-collection-text;
                 deleting-collection-id <=> root.deleting-collection-id;
+                renaming-smart-id <=> root.renaming-smart-id;
+                rename-smart-text <=> root.rename-smart-text;
+                deleting-smart-id <=> root.deleting-smart-id;
 
                 set-scope(sc, cid) => { root.set-scope(sc, cid); }
                 create-collection(name) => { root.create-collection(name); }
                 rename-collection(id, name) => { root.rename-collection(id, name); }
                 delete-collection(id) => { root.delete-collection(id); }
-                quick-tag-clicked(ns, name) => { root.quick-tag-clicked(ns, name); }
+                apply-smart-collection(q) => { root.apply-smart-collection(q); }
+                rename-smart-collection(id, name) => { root.rename-smart-collection(id, name); }
+                delete-smart-collection(id) => { root.delete-smart-collection(id); }
+                quick-tag-clicked(ns, name, mode) => { root.quick-tag-clicked(ns, name, mode); }
+                collection-context-menu(cid, cname, ax, ay) => {
+                    root.ctx-visible = false;
+                    root.el-ctx-id = cid;
+                    root.el-ctx-label = cname;
+                    root.el-ctx-x = ax;
+                    root.el-ctx-y = ay;
+                    root.el-ctx-kind = 2;
+                }
+                smart-collection-context-menu(sid, sname, sq, ax, ay) => {
+                    root.ctx-visible = false;
+                    root.el-ctx-id = sid;
+                    root.el-ctx-label = sname;
+                    root.el-ctx-value = sq;
+                    root.el-ctx-x = ax;
+                    root.el-ctx-y = ay;
+                    root.el-ctx-kind = 3;
+                }
+                tag-context-menu(ns, name, lbl, ax, ay) => {
+                    root.ctx-visible = false;
+                    root.el-ctx-ns = ns;
+                    root.el-ctx-value = name;
+                    root.el-ctx-label = lbl;
+                    root.el-ctx-x = ax;
+                    root.el-ctx-y = ay;
+                    root.el-ctx-kind = 4;
+                }
             }
 
             if root.sidebar-open : Rectangle { width: 1px; background: Tokens.border; }
 
-            // Main Grid Container
             grid-area := Rectangle {
                 horizontal-stretch: 1;
                 background: Tokens.bg-window;
@@ -142,109 +276,54 @@ export component LibraryView inherits Rectangle {
                     }
                 }
 
-                VerticalLayout {
-                    // Sub-header strip (44px, strictly centered)
-                    Rectangle {
-                        height: 44px;
-                        VerticalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            alignment: center;
-                            HorizontalLayout {
-                                height: 28px;
-                                spacing: 8px;
-
-                                Text {
-                                    text: "顯示 " + root.filtered-count + " 本";
-                                    color: Tokens.text-secondary;
-                                    font-family: Tokens.font-family;
-                                    font-size: Tokens.font-sm;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                                if root.scan-status-text != "" : Text {
-                                    text: root.scan-status-text;
-                                    color: Tokens.accent;
-                                    font-family: Tokens.font-family;
-                                    font-size: Tokens.font-sm;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-                                }
-                                if root.scan-status-text == "" : Rectangle { horizontal-stretch: 1; }
-
-                                if root.active-scope == 4 && root.not-found-books > 0 && !root.is-batch-matching : Rectangle {
-                                    height: 28px;
-                                    border-radius: Tokens.radius-sm;
-                                    background: rnh-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 10px;
-                                        Text {
-                                            text: "智能重試 (" + root.not-found-books + ")";
-                                            color: #FFFFFF;
-                                            font-family: Tokens.font-family;
-                                            font-size: Tokens.font-xs;
-                                            font-weight: 700;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    rnh-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.retry-smart-match-not-found(); }
-                                    }
-                                }
-                                if root.active-scope == 4 && root.not-found-books > 0 && !root.is-batch-matching : Rectangle {
-                                    height: 28px;
-                                    border-radius: Tokens.radius-sm;
-                                    background: ehb-ta.has-hover ? Tokens.bg-hover : Tokens.warn-bg;
-                                    border-width: 1px;
-                                    border-color: Tokens.warn-border;
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 10px;
-                                        Text {
-                                            text: "僅 E-Hentai (" + root.not-found-books + ")";
-                                            color: Tokens.warn-fg;
-                                            font-family: Tokens.font-family;
-                                            font-size: Tokens.font-xs;
-                                            font-weight: 700;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    ehb-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.batch-match-not-found(); }
-                                    }
-                                }
-                                if root.pending-unmatched-books > 0 || root.is-batch-matching : Rectangle {
-                                    height: 28px;
-                                    border-radius: Tokens.radius-sm;
-                                    background: root.is-batch-matching ? #4A2028 : (bm-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
-                                    border-width: 1px;
-                                    border-color: root.is-batch-matching ? Tokens.accent : Tokens.border;
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 10px;
-                                        Text {
-                                            text: root.is-batch-matching
-                                                ? "停止智能補全"
-                                                : ("智能補全未匹配 (" + root.pending-unmatched-books + ")");
-                                            color: root.is-batch-matching ? Tokens.accent : Tokens.text-primary;
-                                            font-family: Tokens.font-family;
-                                            font-size: Tokens.font-xs;
-                                            font-weight: 700;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    bm-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.toggle-batch-match(); }
-                                    }
-                                }
-                            }
+                TouchArea {
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                            root.ctx-visible = false;
+                            root.el-ctx-x = self.absolute-position.x + self.mouse-x;
+                            root.el-ctx-y = self.absolute-position.y + self.mouse-y;
+                            root.el-ctx-kind = 1;
                         }
+                    }
+                }
+
+                VerticalLayout {
+                    LibraryFilterBar {
+                        filtered-count: root.filtered-count;
+                        scan-status-text: root.scan-status-text;
+                        active-scope: root.active-scope;
+                        not-found-books: root.not-found-books;
+                        pending-unmatched-books: root.pending-unmatched-books;
+                        is-batch-matching: root.is-batch-matching;
+                        sort-asc: root.sort-asc;
+                        card-density: root.card-density;
+                        cover-fit: root.cover-fit;
+                        selection-mode: root.selection-mode;
+                        search-text: root.search-text;
+                        filter-chips: root.filter-chips;
+
+                        toggle-sort-dir => { root.toggle-sort-dir(); }
+                        cycle-card-density => { root.cycle-card-density(); }
+                        toggle-cover-fit => { root.toggle-cover-fit(); }
+                        toggle-selection-mode => { root.toggle-selection-mode(); }
+                        toggle-quick-filter(tok) => { root.toggle-quick-filter(tok); }
+                        remove-filter-chip(idx) => { root.remove-filter-chip(idx); }
+                        toggle-filter-chip-negation(idx) => { root.toggle-filter-chip-negation(idx); }
+                        filter-chip-context-menu(idx, tok, neg, ax, ay) => {
+                            root.ctx-visible = false;
+                            root.el-ctx-id = idx;
+                            root.el-ctx-value = tok;
+                            root.el-ctx-negated = neg;
+                            root.el-ctx-x = ax;
+                            root.el-ctx-y = ay;
+                            root.el-ctx-kind = 5;
+                        }
+                        clear-all-filters => { root.reset-to-home(); }
+                        save-smart-collection(name) => { root.save-smart-collection(name); }
+                        toggle-batch-match => { root.toggle-batch-match(); }
+                        batch-match-not-found => { root.batch-match-not-found(); }
+                        retry-smart-match-not-found => { root.retry-smart-match-not-found(); }
+                        batch-match-filtered => { root.batch-match-filtered(); }
                     }
 
                     // Persistent Batch / Scan Execution Result Banner
@@ -361,29 +440,11 @@ export component LibraryView inherits Rectangle {
                         }
                     }
 
-                    if root.grid-rows.length == 0 : Rectangle {
+                    if root.grid-rows.length == 0 : LibraryEmptyState {
                         vertical-stretch: 1;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 12px;
-                            Text {
-                                text: root.total-books == 0 ? "書庫目前是空的" : "找不到符合搜尋條件的作品";
-                                color: Tokens.text-secondary;
-                                font-family: Tokens.font-family;
-                                font-size: 18px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: root.total-books == 0
-                                    ? "請點擊右上角「設定」加入本子資料夾，再點「掃描書庫」建立索引。"
-                                    : "請嘗試簡化關鍵字或移除排除標籤。";
-                                color: Tokens.text-muted;
-                                font-family: Tokens.font-family;
-                                font-size: Tokens.font-md;
-                                horizontal-alignment: center;
-                            }
-                        }
+                        total-books: root.total-books;
+                        add-folder-and-scan => { root.onboarding-add-folder(); }
+                        reset-filters => { root.reset-to-home(); }
                     }
 
                     if root.grid-rows.length > 0 : ListView {
@@ -397,27 +458,45 @@ export component LibraryView inherits Rectangle {
                                 padding-bottom: 8px;
                                 spacing: 14px;
 
-                                BookCard { horizontal-stretch: 1; data: row.c0; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
-                                BookCard { horizontal-stretch: 1; data: row.c1; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
-                                BookCard { horizontal-stretch: 1; data: row.c2; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
-                                if root.grid-columns >= 4 : BookCard { horizontal-stretch: 1; data: row.c3; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
-                                if root.grid-columns >= 5 : BookCard { horizontal-stretch: 1; data: row.c4; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
-                                if root.grid-columns >= 6 : BookCard { horizontal-stretch: 1; data: row.c5; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
-                                if root.grid-columns >= 7 : BookCard { horizontal-stretch: 1; data: row.c6; card-density: root.card-density; cover-fit: root.cover-fit; open-book(id) => { root.open-book(id); } toggle-favorite(id) => { root.toggle-favorite(id); } }
+                                BookCard { horizontal-stretch: 1; data: row.c0; card-density: root.card-density; cover-fit: root.cover-fit; selection-mode: root.selection-mode; open-book(id) => { root.open-book(id); } read-book(id, p) => { root.read-book(id, p); } toggle-favorite(id) => { root.toggle-favorite(id); } toggle-select(id, sh) => { root.toggle-book-select(id, sh); } context-menu-requested(id, lrp, fav, rat, sel, ax, ay) => { root.el-ctx-kind = 0; root.ctx-book-id = id; root.ctx-last-read-page = lrp; root.ctx-is-favorited = fav; root.ctx-rating = rat; root.ctx-is-selected = sel; root.ctx-x = ax; root.ctx-y = ay; root.ctx-visible = true; } empty-context-menu-requested(ax, ay) => { root.ctx-visible = false; root.el-ctx-x = ax; root.el-ctx-y = ay; root.el-ctx-kind = 1; } }
+                                BookCard { horizontal-stretch: 1; data: row.c1; card-density: root.card-density; cover-fit: root.cover-fit; selection-mode: root.selection-mode; open-book(id) => { root.open-book(id); } read-book(id, p) => { root.read-book(id, p); } toggle-favorite(id) => { root.toggle-favorite(id); } toggle-select(id, sh) => { root.toggle-book-select(id, sh); } context-menu-requested(id, lrp, fav, rat, sel, ax, ay) => { root.el-ctx-kind = 0; root.ctx-book-id = id; root.ctx-last-read-page = lrp; root.ctx-is-favorited = fav; root.ctx-rating = rat; root.ctx-is-selected = sel; root.ctx-x = ax; root.ctx-y = ay; root.ctx-visible = true; } empty-context-menu-requested(ax, ay) => { root.ctx-visible = false; root.el-ctx-x = ax; root.el-ctx-y = ay; root.el-ctx-kind = 1; } }
+                                BookCard { horizontal-stretch: 1; data: row.c2; card-density: root.card-density; cover-fit: root.cover-fit; selection-mode: root.selection-mode; open-book(id) => { root.open-book(id); } read-book(id, p) => { root.read-book(id, p); } toggle-favorite(id) => { root.toggle-favorite(id); } toggle-select(id, sh) => { root.toggle-book-select(id, sh); } context-menu-requested(id, lrp, fav, rat, sel, ax, ay) => { root.el-ctx-kind = 0; root.ctx-book-id = id; root.ctx-last-read-page = lrp; root.ctx-is-favorited = fav; root.ctx-rating = rat; root.ctx-is-selected = sel; root.ctx-x = ax; root.ctx-y = ay; root.ctx-visible = true; } empty-context-menu-requested(ax, ay) => { root.ctx-visible = false; root.el-ctx-x = ax; root.el-ctx-y = ay; root.el-ctx-kind = 1; } }
+                                if root.grid-columns >= 4 : BookCard { horizontal-stretch: 1; data: row.c3; card-density: root.card-density; cover-fit: root.cover-fit; selection-mode: root.selection-mode; open-book(id) => { root.open-book(id); } read-book(id, p) => { root.read-book(id, p); } toggle-favorite(id) => { root.toggle-favorite(id); } toggle-select(id, sh) => { root.toggle-book-select(id, sh); } context-menu-requested(id, lrp, fav, rat, sel, ax, ay) => { root.el-ctx-kind = 0; root.ctx-book-id = id; root.ctx-last-read-page = lrp; root.ctx-is-favorited = fav; root.ctx-rating = rat; root.ctx-is-selected = sel; root.ctx-x = ax; root.ctx-y = ay; root.ctx-visible = true; } empty-context-menu-requested(ax, ay) => { root.ctx-visible = false; root.el-ctx-x = ax; root.el-ctx-y = ay; root.el-ctx-kind = 1; } }
+                                if root.grid-columns >= 5 : BookCard { horizontal-stretch: 1; data: row.c4; card-density: root.card-density; cover-fit: root.cover-fit; selection-mode: root.selection-mode; open-book(id) => { root.open-book(id); } read-book(id, p) => { root.read-book(id, p); } toggle-favorite(id) => { root.toggle-favorite(id); } toggle-select(id, sh) => { root.toggle-book-select(id, sh); } context-menu-requested(id, lrp, fav, rat, sel, ax, ay) => { root.el-ctx-kind = 0; root.ctx-book-id = id; root.ctx-last-read-page = lrp; root.ctx-is-favorited = fav; root.ctx-rating = rat; root.ctx-is-selected = sel; root.ctx-x = ax; root.ctx-y = ay; root.ctx-visible = true; } empty-context-menu-requested(ax, ay) => { root.ctx-visible = false; root.el-ctx-x = ax; root.el-ctx-y = ay; root.el-ctx-kind = 1; } }
+                                if root.grid-columns >= 6 : BookCard { horizontal-stretch: 1; data: row.c5; card-density: root.card-density; cover-fit: root.cover-fit; selection-mode: root.selection-mode; open-book(id) => { root.open-book(id); } read-book(id, p) => { root.read-book(id, p); } toggle-favorite(id) => { root.toggle-favorite(id); } toggle-select(id, sh) => { root.toggle-book-select(id, sh); } context-menu-requested(id, lrp, fav, rat, sel, ax, ay) => { root.el-ctx-kind = 0; root.ctx-book-id = id; root.ctx-last-read-page = lrp; root.ctx-is-favorited = fav; root.ctx-rating = rat; root.ctx-is-selected = sel; root.ctx-x = ax; root.ctx-y = ay; root.ctx-visible = true; } empty-context-menu-requested(ax, ay) => { root.ctx-visible = false; root.el-ctx-x = ax; root.el-ctx-y = ay; root.el-ctx-kind = 1; } }
+                                if root.grid-columns >= 7 : BookCard { horizontal-stretch: 1; data: row.c6; card-density: root.card-density; cover-fit: root.cover-fit; selection-mode: root.selection-mode; open-book(id) => { root.open-book(id); } read-book(id, p) => { root.read-book(id, p); } toggle-favorite(id) => { root.toggle-favorite(id); } toggle-select(id, sh) => { root.toggle-book-select(id, sh); } context-menu-requested(id, lrp, fav, rat, sel, ax, ay) => { root.el-ctx-kind = 0; root.ctx-book-id = id; root.ctx-last-read-page = lrp; root.ctx-is-favorited = fav; root.ctx-rating = rat; root.ctx-is-selected = sel; root.ctx-x = ax; root.ctx-y = ay; root.ctx-visible = true; } empty-context-menu-requested(ax, ay) => { root.ctx-visible = false; root.el-ctx-x = ax; root.el-ctx-y = ay; root.el-ctx-kind = 1; } }
                             }
                         }
                     }
+                }
+
+                // Floating Multi-Select Batch Action Bar (#4)
+                if root.selection-mode || root.selected-count > 0 : LibraryBatchBar {
+                    x: 16px;
+                    y: parent.height - 68px;
+                    width: parent.width - 32px;
+                    selected-count: root.selected-count;
+                    collections: root.collections;
+                    select-all-visible => { root.select-all-visible(); }
+                    clear-selection => { root.clear-selection(); }
+                    batch-add-collection(cid) => { root.batch-add-collection(cid); }
+                    batch-set-rating(r) => { root.batch-set-rating(r); }
+                    batch-add-tag(t) => { root.batch-add-tag(t); }
+                    batch-match-selected => { root.batch-match-selected(); }
+                    batch-remove-records => { root.batch-remove-records(); }
                 }
             }
         }
     }
 
-    // Click-outside transparent backdrop to dismiss Autocomplete or Sort Dropdown
-    if (root.show-autocomplete && root.autocomplete-items.length > 0) || root.show-sort-menu : TouchArea {
+    // Click-outside transparent backdrop to dismiss Autocomplete, Search History, or Sort Dropdown
+    if (root.show-autocomplete && root.autocomplete-items.length > 0) || (root.show-search-history && root.search-history.length > 0) || root.show-sort-menu : TouchArea {
         width: 100%;
         height: 100%;
         clicked => {
             root.show-autocomplete = false;
+            root.show-search-history = false;
+            root.autocomplete-index = -1;
             root.show-sort-menu = false;
         }
     }
@@ -438,9 +517,9 @@ export component LibraryView inherits Rectangle {
             spacing: 2px;
             for opt in [
                 { idx: 0, label: "最近匯入" },
-                { idx: 1, label: "標題 A-Z" },
-                { idx: 2, label: "頁數（由多到少）" },
-                { idx: 3, label: "評分（由高到低）" },
+                { idx: 1, label: "檔名" },
+                { idx: 2, label: "頁數" },
+                { idx: 3, label: "評分" },
                 { idx: 4, label: "最近閱讀" },
             ] : Rectangle {
                 height: 32px;
@@ -471,7 +550,7 @@ export component LibraryView inherits Rectangle {
         }
     }
 
-    // Floating Autocomplete Dropdown (aligned with Search Box, clipped & scrollable)
+    // Floating Autocomplete Dropdown (with keyboard selection highlight #5)
     if root.show-autocomplete && root.autocomplete-items.length > 0 : Rectangle {
         x: 204px;
         y: 52px;
@@ -489,10 +568,12 @@ export component LibraryView inherits Rectangle {
             height: 100%;
             VerticalLayout {
                 padding: 5px;
-                for item in root.autocomplete-items : Rectangle {
+                for item[idx] in root.autocomplete-items : Rectangle {
                     height: 34px;
                     border-radius: Tokens.radius-sm;
-                    background: ac-ta.has-hover ? Tokens.bg-hover : transparent;
+                    background: idx == root.autocomplete-index
+                        ? Tokens.accent-soft
+                        : (ac-ta.has-hover ? Tokens.bg-hover : transparent);
                     HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 12px;
@@ -528,11 +609,210 @@ export component LibraryView inherits Rectangle {
                         mouse-cursor: pointer;
                         clicked => {
                             root.show-autocomplete = false;
+                            root.autocomplete-index = -1;
                             root.autocomplete-selected(item.query-token);
                         }
                     }
                 }
             }
+        }
+    }
+
+    // Floating Search History Dropdown (#17)
+    if root.show-search-history && root.search-history.length > 0 : Rectangle {
+        x: 204px;
+        y: 52px;
+        width: Math.min(540px, Math.max(260px, parent.width - 380px));
+        height: Math.min(340px, root.search-history.length * 34px + 44px);
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.border;
+        clip: true;
+        TouchArea {}
+
+        VerticalLayout {
+            Rectangle {
+                height: 34px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 22px;
+                        Text {
+                            text: "最近搜尋紀錄";
+                            color: Tokens.text-secondary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 60px;
+                            height: 22px;
+                            border-radius: 4px;
+                            background: clr-hist-ta.has-hover ? #4A2028 : transparent;
+                            Text {
+                                text: "清空全部";
+                                color: Tokens.accent;
+                                font-family: Tokens.font-family;
+                                font-size: 11px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            clr-hist-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.show-search-history = false;
+                                    root.clear-search-history();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Tokens.border; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 4px;
+                    for item in root.search-history : Rectangle {
+                        height: 32px;
+                        border-radius: Tokens.radius-sm;
+                        background: sh-ta.has-hover || sh-del-ta.has-hover ? Tokens.bg-hover : transparent;
+                        sh-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.show-search-history = false;
+                                root.apply-search-history(item.query);
+                            }
+                        }
+                        VerticalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            alignment: center;
+                            HorizontalLayout {
+                                height: 22px;
+                                spacing: 8px;
+                                Text {
+                                    text: item.query;
+                                    color: Tokens.text-primary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 4px;
+                                    background: sh-del-ta.has-hover ? #4A2028 : transparent;
+                                    CloseIcon { x: 4px; y: 4px; icon-color: Tokens.text-muted; }
+                                    sh-del-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.delete-search-history(item.query); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating Right-Click Context Menu for BookCard
+    if root.ctx-visible : BookContextMenu {
+        book-id: root.ctx-book-id;
+        last-read-page: root.ctx-last-read-page;
+        is-favorited: root.ctx-is-favorited;
+        rating: root.ctx-rating;
+        is-selected: root.ctx-is-selected;
+        anchor-x: root.ctx-x;
+        anchor-y: root.ctx-y;
+        collections: root.collections;
+        dismissed => { root.ctx-visible = false; }
+        read-book(id, p) => { root.read-book(id, p); }
+        open-detail(id) => { root.open-book(id); }
+        toggle-favorite(id) => { root.toggle-favorite(id); }
+        add-to-collection(bid, cid) => { root.book-add-to-collection(bid, cid); }
+        set-rating(bid, r) => { root.book-set-rating(bid, r); }
+        copy-title(bid) => { root.book-copy-title(bid); }
+        toggle-select(bid) => { root.toggle-book-select(bid, false); }
+        smart-match-book(bid) => { root.book-smart-match(bid); }
+        edit-metadata(bid) => { root.book-edit-metadata(bid); }
+        open-folder(bid) => { root.book-open-folder(bid); }
+        remove-record(bid) => { root.book-remove-record(bid); }
+    }
+
+    // Floating Right-Click Context Menu for Library UI Elements
+    if root.el-ctx-kind > 0 : LibraryElementContextMenu {
+        menu-kind: root.el-ctx-kind;
+        anchor-x: root.el-ctx-x;
+        anchor-y: root.el-ctx-y;
+        target-id: root.el-ctx-id;
+        target-label: root.el-ctx-label;
+        target-value: root.el-ctx-value;
+        target-namespace: root.el-ctx-ns;
+        target-negated: root.el-ctx-negated;
+        sort-asc: root.sort-asc;
+        card-density: root.card-density;
+        cover-fit: root.cover-fit;
+        selection-mode: root.selection-mode;
+        filtered-count: root.filtered-count;
+        has-active-filters: root.search-text != "" || root.active-scope != 0;
+        search-text: root.search-text;
+        search-history-count: root.search-history.length;
+
+        dismissed => { root.el-ctx-kind = 0; }
+        trigger-scan => { root.trigger-scan(); }
+        toggle-sort-dir => { root.toggle-sort-dir(); }
+        cycle-card-density => { root.cycle-card-density(); }
+        toggle-cover-fit => { root.toggle-cover-fit(); }
+        toggle-selection-mode => { root.toggle-selection-mode(); }
+        select-all-visible => { root.select-all-visible(); }
+        open-random-book => { root.open-random-book(); }
+        reset-to-home => { root.reset-to-home(); }
+        open-collection(cid) => { root.set-scope(3, cid); }
+        start-rename-collection(cid, cname) => {
+            root.deleting-collection-id = -1;
+            root.renaming-collection-id = cid;
+            root.rename-collection-text = cname;
+        }
+        start-delete-collection(cid) => {
+            root.renaming-collection-id = -1;
+            root.deleting-collection-id = cid;
+        }
+        apply-smart-collection(q) => { root.apply-smart-collection(q); }
+        start-rename-smart(sid, sname) => {
+            root.deleting-smart-id = -1;
+            root.renaming-smart-id = sid;
+            root.rename-smart-text = sname;
+        }
+        start-delete-smart(sid) => {
+            root.renaming-smart-id = -1;
+            root.deleting-smart-id = sid;
+        }
+        quick-tag-clicked(ns, name, mode) => { root.quick-tag-clicked(ns, name, mode); }
+        toggle-filter-chip-negation(idx) => { root.toggle-filter-chip-negation(idx); }
+        remove-filter-chip(idx) => { root.remove-filter-chip(idx); }
+        copy-text(txt, lbl) => { root.copy-text(txt, lbl); }
+        paste-into-search(submit) => { root.paste-into-search(submit); }
+        clear-search => {
+            root.search-text = "";
+            root.show-autocomplete = false;
+            root.show-search-history = false;
+            root.search-submitted("");
+        }
+        open-search-history => {
+            root.show-autocomplete = false;
+            root.show-sort-menu = false;
+            root.show-search-history = true;
         }
     }
 }

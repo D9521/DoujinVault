@@ -13,6 +13,12 @@ export component DetailCoverSidebar inherits VerticalLayout {
     callback set-rating(int);
     callback open-folder();
     callback toggle-collection(int);
+    callback create-and-attach-collection(string);
+    callback cover-context-menu(length, length);
+    callback collection-context-menu(int, string, bool, length, length);
+
+    property <bool> show-new-col: false;
+    property <string> new-col-text: "";
 
     width: 248px;
     spacing: 10px;
@@ -35,7 +41,18 @@ export component DetailCoverSidebar inherits VerticalLayout {
         }
         TouchArea {
             mouse-cursor: pointer;
-            clicked => { root.start-reading(root.last-read-page); }
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.up) {
+                    if (ev.button == PointerEventButton.right) {
+                        root.cover-context-menu(
+                            self.absolute-position.x + self.mouse-x,
+                            self.absolute-position.y + self.mouse-y
+                        );
+                    } else if (ev.button == PointerEventButton.left) {
+                        root.start-reading(root.last-read-page);
+                    }
+                }
+            }
         }
     }
 
@@ -58,6 +75,28 @@ export component DetailCoverSidebar inherits VerticalLayout {
         read-ta := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.start-reading(root.last-read-page); }
+        }
+    }
+
+    // Secondary Restart-from-Page-1 CTA when mid-book (#13)
+    if root.last-read-page > 0 : Rectangle {
+        height: 30px;
+        border-radius: Tokens.radius-sm;
+        background: restart-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+        border-width: 1px;
+        border-color: Tokens.border;
+        Text {
+            text: "從第 1 頁重看";
+            color: Tokens.text-secondary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        restart-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.start-reading(0); }
         }
     }
 
@@ -156,7 +195,87 @@ export component DetailCoverSidebar inherits VerticalLayout {
                 }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.toggle-collection(col.id); }
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up) {
+                            if (ev.button == PointerEventButton.right) {
+                                root.collection-context-menu(
+                                    col.id,
+                                    col.name,
+                                    col.contains-book,
+                                    self.absolute-position.x + self.mouse-x,
+                                    self.absolute-position.y + self.mouse-y
+                                );
+                            } else if (ev.button == PointerEventButton.left) {
+                                root.toggle-collection(col.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Inline "+ 新建收藏夾" trigger & input (#13)
+        HorizontalLayout {
+            height: 26px;
+            spacing: 6px;
+            alignment: start;
+            Rectangle {
+                height: 26px;
+                border-radius: Tokens.radius-sm;
+                background: newcol-ta.has-hover ? Tokens.bg-hover : transparent;
+                border-width: 1px;
+                border-color: Tokens.border;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    Text {
+                        text: root.show-new-col ? "取消" : "+ 新建收藏夾";
+                        color: Tokens.accent;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-xs;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                newcol-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.show-new-col = !root.show-new-col; }
+                }
+            }
+        }
+
+        if root.show-new-col : Rectangle {
+            height: 32px;
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: Tokens.accent;
+            if root.new-col-text == "" : Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                text: "輸入名稱後按 Enter 建立並加入";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                text <=> root.new-col-text;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                vertical-alignment: center;
+                accepted => {
+                    if (root.new-col-text != "") {
+                        root.create-and-attach-collection(root.new-col-text);
+                        root.new-col-text = "";
+                        root.show-new-col = false;
+                    }
                 }
             }
         }

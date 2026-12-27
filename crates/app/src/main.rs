@@ -3,6 +3,7 @@
 mod audit_bench;
 mod cli_batch;
 mod controller;
+mod folder_watcher;
 #[cfg(test)]
 mod headless_ui_tests;
 mod models;

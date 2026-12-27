@@ -1,11 +1,12 @@
 // 4-Tab Streamlined Settings Overlay (54px centered header, 60px centered footer).
 
 import { Tokens, LibraryRootItem, CustomSourceItem } from "tokens.slint";
-import { CloseButton, OptionPill } from "components.slint";
+import { CloseButton, OptionPill, ConfirmDiscardDialog } from "components.slint";
 import { SettingsTabLibrary } from "settings/tab_library.slint";
 import { SettingsTabAppearance } from "settings/tab_appearance.slint";
 import { SettingsTabReader } from "settings/tab_reader.slint";
 import { SettingsTabMetadata } from "settings/tab_metadata.slint";
+import { SettingsTabRemote } from "settings/tab_remote.slint";
 import { ScrollView } from "std-widgets.slint";
 
 component NavTabButton inherits Rectangle {
@@ -57,6 +58,7 @@ export component SettingsOverlay inherits Rectangle {
     in property <bool> show-zip-confirm: false;
     in property <bool> is-scanning: false;
     in-out property <bool> auto-scan-on-startup: false;
+    in-out property <bool> watch-library-folders: false;
     in property <string> data-dir-path: "";
     in property <bool> has-batch-log: false;
 
@@ -75,6 +77,7 @@ export component SettingsOverlay inherits Rectangle {
     in-out property <int> reading-direction: 0;
     in-out property <int> edge-sensitivity: 0;
     in-out property <bool> double-page-single-cover: true;
+    in-out property <int> reader-slideshow-secs: 5;
     in-out property <int> page-cache-mb: 256;
     in-out property <int> preload-pages: 2;
     in-out property <int> reader-resize-filter: 0;
@@ -95,19 +98,39 @@ export component SettingsOverlay inherits Rectangle {
     in property <bool> network-test-ok: false;
     in-out property <int> batch-interval-preset: 1;
     in-out property <bool> auto-fallback-ehentai: true;
+    in property <string> meta-health-api: "";
+    in property <bool> meta-health-api-ok: false;
+    in property <string> meta-health-dict: "";
+    in property <bool> meta-health-dict-ok: false;
+    in property <string> meta-health-offline: "";
+    in property <bool> meta-health-offline-ok: false;
+
+    // Tab 4: Remote LAN Web / OPDS (#18)
+    in-out property <bool> lan-server-enabled: false;
+    in-out property <bool> lan-server-bind-lan: false;
+    in-out property <string> lan-server-port: "8787";
+    in-out property <string> lan-server-token: "";
+    in property <bool> lan-server-running: false;
+    in property <string> lan-server-web-url: "";
+    in property <string> lan-server-opds-url: "";
+    in property <string> lan-server-status-text: "";
 
     in-out property <bool> show-add-source: false;
+    in-out property <bool> show-discard-confirm: false;
     in-out property <string> new-source-name: "";
     in-out property <string> new-source-url: "";
     in-out property <string> new-source-key: "";
 
     callback close-settings();
+    callback request-close-settings();
+    callback discard-and-close-settings();
     callback add-library-root();
     callback remove-library-root(int);
     callback trigger-scan();
     callback request-zip-rename();
     callback confirm-zip-rename();
     callback cancel-zip-rename();
+    callback open-duplicates-dialog();
     callback open-data-dir();
     callback open-batch-log();
     callback toggle-rebuild-thumbs();
@@ -119,12 +142,15 @@ export component SettingsOverlay inherits Rectangle {
     callback add-custom-source(string, string, string);
     callback remove-custom-source(int);
     callback test-network-connection();
+    callback generate-lan-token();
+    callback copy-lan-text(string, string);
+    callback open-lan-web-url();
     callback save-settings();
 
     background: #000000B0;
 
     TouchArea {
-        clicked => { root.close-settings(); }
+        clicked => { root.request-close-settings(); }
     }
 
     Rectangle {
@@ -161,7 +187,7 @@ export component SettingsOverlay inherits Rectangle {
                             vertical-alignment: center;
                         }
                         CloseButton {
-                            clicked => { root.close-settings(); }
+                            clicked => { root.request-close-settings(); }
                         }
                     }
                 }
@@ -184,6 +210,7 @@ export component SettingsOverlay inherits Rectangle {
                         NavTabButton { label: "外觀與畫質"; subtitle: "網格密度、高清縮圖快取"; active: root.active-tab == 1; clicked => { root.active-tab = 1; } }
                         NavTabButton { label: "閱讀器體驗"; subtitle: "畫質渲染、翻頁與快取"; active: root.active-tab == 2; clicked => { root.active-tab = 2; } }
                         NavTabButton { label: "元數據與網路"; subtitle: "API、代理、降級與間隔"; active: root.active-tab == 3; clicked => { root.active-tab = 3; } }
+                        NavTabButton { label: "遠端閱讀"; subtitle: "區網 Web 與 OPDS 串流"; active: root.active-tab == 4; clicked => { root.active-tab = 4; } }
                     }
                 }
 
@@ -202,6 +229,7 @@ export component SettingsOverlay inherits Rectangle {
                             show-zip-confirm: root.show-zip-confirm;
                             is-scanning: root.is-scanning;
                             auto-scan-on-startup <=> root.auto-scan-on-startup;
+                            watch-library-folders <=> root.watch-library-folders;
                             data-dir-path: root.data-dir-path;
                             has-batch-log: root.has-batch-log;
                             add-library-root => { root.add-library-root(); }
@@ -210,6 +238,7 @@ export component SettingsOverlay inherits Rectangle {
                             request-zip-rename => { root.request-zip-rename(); }
                             confirm-zip-rename => { root.confirm-zip-rename(); }
                             cancel-zip-rename => { root.cancel-zip-rename(); }
+                            open-duplicates-dialog => { root.open-duplicates-dialog(); }
                             open-data-dir => { root.open-data-dir(); }
                             open-batch-log => { root.open-batch-log(); }
                         }
@@ -232,6 +261,7 @@ export component SettingsOverlay inherits Rectangle {
                             reading-direction <=> root.reading-direction;
                             edge-sensitivity <=> root.edge-sensitivity;
                             double-page-single-cover <=> root.double-page-single-cover;
+                            reader-slideshow-secs <=> root.reader-slideshow-secs;
                             page-cache-mb <=> root.page-cache-mb;
                             preload-pages <=> root.preload-pages;
                             reader-resize-filter <=> root.reader-resize-filter;
@@ -253,6 +283,12 @@ export component SettingsOverlay inherits Rectangle {
                             network-test-ok: root.network-test-ok;
                             batch-interval-preset <=> root.batch-interval-preset;
                             auto-fallback-ehentai <=> root.auto-fallback-ehentai;
+                            meta-health-api: root.meta-health-api;
+                            meta-health-api-ok: root.meta-health-api-ok;
+                            meta-health-dict: root.meta-health-dict;
+                            meta-health-dict-ok: root.meta-health-dict-ok;
+                            meta-health-offline: root.meta-health-offline;
+                            meta-health-offline-ok: root.meta-health-offline-ok;
                             show-add-source <=> root.show-add-source;
                             new-source-name <=> root.new-source-name;
                             new-source-url <=> root.new-source-url;
@@ -264,6 +300,20 @@ export component SettingsOverlay inherits Rectangle {
                             add-custom-source(n, u, k) => { root.add-custom-source(n, u, k); }
                             remove-custom-source(id) => { root.remove-custom-source(id); }
                             test-network-connection => { root.test-network-connection(); }
+                        }
+
+                        if root.active-tab == 4 : SettingsTabRemote {
+                            lan-server-enabled <=> root.lan-server-enabled;
+                            lan-server-bind-lan <=> root.lan-server-bind-lan;
+                            lan-server-port <=> root.lan-server-port;
+                            lan-server-token <=> root.lan-server-token;
+                            lan-server-running: root.lan-server-running;
+                            lan-server-web-url: root.lan-server-web-url;
+                            lan-server-opds-url: root.lan-server-opds-url;
+                            lan-server-status-text: root.lan-server-status-text;
+                            generate-lan-token => { root.generate-lan-token(); }
+                            copy-lan-text(t, l) => { root.copy-lan-text(t, l); }
+                            open-lan-web-url => { root.open-lan-web-url(); }
                         }
                     }
                 }
@@ -283,11 +333,27 @@ export component SettingsOverlay inherits Rectangle {
                         height: 34px;
                         alignment: end;
                         spacing: 12px;
-                        OptionPill { label: "取消"; active: false; clicked => { root.close-settings(); } }
-                        OptionPill { label: "儲存並套用"; active: true; clicked => { root.save-settings(); } }
+                        OptionPill { label: "取消"; active: false; clicked => { root.request-close-settings(); } }
+                        OptionPill { label: "儲存並套用 (Ctrl+S)"; active: true; clicked => { root.save-settings(); } }
                     }
                 }
             }
+        }
+    }
+
+    if root.show-discard-confirm : ConfirmDiscardDialog {
+        width: 100%;
+        height: 100%;
+        title: "設定尚未儲存";
+        body: "偏好設定有尚未套用的修改，關閉前要儲存嗎？";
+        keep-editing => { root.show-discard-confirm = false; }
+        save-and-close => {
+            root.show-discard-confirm = false;
+            root.save-settings();
+        }
+        discard-and-close => {
+            root.show-discard-confirm = false;
+            root.discard-and-close-settings();
         }
     }
 }

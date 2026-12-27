@@ -50,6 +50,7 @@ impl AppController {
             win.set_detail_manual_batch_mode(false);
             win.set_detail_manual_tags(batch_text.into());
             self.sync_editor_chips_and_suggestions(&win);
+            win.set_detail_manual_editor_dirty(false);
             win.set_detail_show_manual_editor(true);
         }
     }

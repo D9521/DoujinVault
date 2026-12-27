@@ -7,11 +7,11 @@ use crate::ui_helpers::{feedback_to_int, mode_to_int};
 use crate::win_platform;
 use crate::workers::{DetailThumbRequest, ReaderCommand, ReaderEvent};
 use doujinvault_core::cache::{
-    DecodedImage, PageRenderKey, ReaderRenderConfig, compute_reader_page_layout,
+    DecodedImage, PageRenderKey, ReaderRenderConfig, compute_reader_page_layout_with_strip_width,
     plan_preload_indices_with_ahead,
 };
 use doujinvault_core::model::ViewMode;
-use doujinvault_core::reader_nav::{ScrollAnchor, should_show_double_spread};
+use doujinvault_core::reader_nav::{ScrollAnchor, should_show_double_spread_with_offset};
 use slint::{ComponentHandle, Image};
 use std::time::Duration;
 
@@ -48,11 +48,13 @@ impl AppController {
             self.reader.dpi_scale,
             self.reader.view_mode,
             self.reader.zoom,
-            self.settings.double_page_single_cover,
+            self.reader.double_page_single_cover,
             self.settings.reader_resize_filter,
             self.settings.reader_upscale_small_pages,
             self.settings.reader_sharpen,
         )
+        .with_double_page_offset(self.reader.double_page_offset)
+        .with_strip_width_px(self.reader.strip_width_px)
     }
 
     pub(super) fn publish_strip_render_config(&self, config: ReaderRenderConfig) {
@@ -170,13 +172,14 @@ impl AppController {
         self.release_detail_resources();
         self.reader_rerender_timer.stop();
         self.progress_save_timer.stop();
+        self.stop_reader_slideshow();
         self.clear_strip_jump_state();
 
         let gen_id = self.reader_gen.advance();
         self.reader.active_book_id = Some(book_id);
         self.reader.current_page = start_page;
         self.reader.last_saved_progress = Some((book_id, start_page as u32));
-        self.reader.view_mode = self.settings.default_view_mode;
+        self.load_reader_book_context(book_id);
         self.reader.zoom = 1.0;
         self.reader.pan_x = 0.0;
         self.reader.pending_anchor = ScrollAnchor::Top;
@@ -287,25 +290,27 @@ impl AppController {
         sec_key: &PageRenderKey,
     ) -> (f32, f32, f32, f32) {
         let (sec_src_w, sec_src_h) = source_dimensions(sec, sec_key);
-        let p_layout = compute_reader_page_layout(
+        let p_layout = compute_reader_page_layout_with_strip_width(
             src_w,
             src_h,
             self.reader.viewport_w,
             self.reader.viewport_h,
             self.reader.dpi_scale,
             ViewMode::DoublePageRtl,
-            1.0,
+            self.reader.zoom,
             true,
+            self.reader.strip_width_px,
         );
-        let s_layout = compute_reader_page_layout(
+        let s_layout = compute_reader_page_layout_with_strip_width(
             sec_src_w,
             sec_src_h,
             self.reader.viewport_w,
             self.reader.viewport_h,
             self.reader.dpi_scale,
             ViewMode::DoublePageRtl,
-            1.0,
+            self.reader.zoom,
             true,
+            self.reader.strip_width_px,
         );
         let (pw, ph) = p_layout.snapped_logical_size(self.reader.dpi_scale);
         let (sw, sh) = s_layout.snapped_logical_size(self.reader.dpi_scale);
@@ -324,11 +329,12 @@ impl AppController {
         };
 
         let show_double = self.reader.view_mode == ViewMode::DoublePageRtl
-            && should_show_double_spread(
+            && should_show_double_spread_with_offset(
                 cur,
                 self.reader.page_count,
                 img.is_wide_spread(),
-                self.settings.double_page_single_cover,
+                self.reader.double_page_single_cover,
+                self.reader.double_page_offset,
             );
 
         let partner_entry = show_double
@@ -410,11 +416,12 @@ impl AppController {
         }
 
         let show_double = self.reader.view_mode == ViewMode::DoublePageRtl
-            && should_show_double_spread(
+            && should_show_double_spread_with_offset(
                 cur,
                 self.reader.page_count,
                 img.is_wide_spread(),
-                self.settings.double_page_single_cover,
+                self.reader.double_page_single_cover,
+                self.reader.double_page_offset,
             );
         let double_dims = show_double
             .then(|| {
@@ -433,6 +440,8 @@ impl AppController {
                 win.set_reader_double_primary_h(ph);
                 win.set_reader_double_secondary_w(sw);
                 win.set_reader_double_secondary_h(sh);
+                self.reader.content_w = pw + sw + 4.0;
+                self.reader.content_h = ph.max(sh);
             }
             win.set_reader_content_w(self.reader.content_w);
             win.set_reader_content_h(self.reader.content_h);
@@ -443,7 +452,7 @@ impl AppController {
     }
 
     fn recompute_dims_for_image(&mut self, src_w: u32, src_h: u32) {
-        let layout = compute_reader_page_layout(
+        let layout = compute_reader_page_layout_with_strip_width(
             src_w,
             src_h,
             self.reader.viewport_w,
@@ -452,6 +461,7 @@ impl AppController {
             self.reader.view_mode,
             self.reader.zoom,
             false,
+            self.reader.strip_width_px,
         );
         let (snapped_w, snapped_h) = layout.snapped_logical_size(self.reader.dpi_scale);
         self.reader.content_w = snapped_w;
@@ -495,6 +505,7 @@ impl AppController {
     pub(super) fn exit_reader(&mut self) {
         self.reader_rerender_timer.stop();
         self.progress_save_timer.stop();
+        self.stop_reader_slideshow();
         self.clear_strip_jump_state();
         self.flush_reader_progress();
         let saved_book_id = self.reader.active_book_id.take();
@@ -508,6 +519,9 @@ impl AppController {
             .clear();
         self.strip_model.set_active(false);
         self.strip_model.set_page_count(0);
+        self.reader.drawer_open = false;
+        self.reader.end_of_book_armed_at = None;
+        self.detail_thumb_model.clear();
         let _ = self.detail_thumb_tx.try_send(DetailThumbRequest::CloseBook);
 
         if let Some(win) = self.win.upgrade() {
@@ -519,6 +533,10 @@ impl AppController {
             win.set_reader_primary_image(Image::default());
             win.set_reader_secondary_image(Image::default());
             win.set_reader_show_secondary(false);
+            win.set_reader_show_drawer(false);
+            win.set_reader_show_context_menu(false);
+            win.set_reader_slideshow_active(false);
+            win.set_reader_end_of_book_prompt(slint::SharedString::new());
             win.set_reader_edge_feedback(0);
         }
 

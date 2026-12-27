@@ -5,7 +5,7 @@ use crate::workers::ThumbRequest;
 use crate::{BookCardData, GridRowData};
 use crossbeam_channel::Sender;
 use doujinvault_core::cache::ThumbCache;
-use doujinvault_core::model::BookSummary;
+use doujinvault_core::model::{BookSummary, TitleDisplayMode};
 use slint::{Image, Model, ModelNotify, ModelTracker};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -20,9 +20,11 @@ fn empty_card() -> BookCardData {
         format_badge: slint::SharedString::new(),
         language_badge: slint::SharedString::new(),
         page_count: 0,
+        last_read_page: 0,
         rating: 0,
         progress_ratio: 0.0,
         is_favorited: false,
+        selected: false,
         cover: Image::default(),
     }
 }
@@ -36,9 +38,10 @@ pub struct BookGridRowModel {
     book_index: RefCell<HashMap<i64, usize>>,
     columns: RefCell<usize>,
     decode_width: RefCell<u32>,
-    prefer_jp_title: RefCell<bool>,
+    title_mode: RefCell<TitleDisplayMode>,
     thumb_cache: Arc<Mutex<ThumbCache>>,
     in_flight: RefCell<HashSet<i64>>,
+    selected_ids: RefCell<HashSet<i64>>,
     thumb_tx: Sender<ThumbRequest>,
     notify: ModelNotify,
 }
@@ -50,9 +53,10 @@ impl BookGridRowModel {
             book_index: RefCell::new(HashMap::new()),
             columns: RefCell::new(5),
             decode_width: RefCell::new(320),
-            prefer_jp_title: RefCell::new(false),
+            title_mode: RefCell::new(TitleDisplayMode::default()),
             thumb_cache,
             in_flight: RefCell::new(HashSet::new()),
+            selected_ids: RefCell::new(HashSet::new()),
             thumb_tx,
             notify: ModelNotify::default(),
         })
@@ -95,12 +99,12 @@ impl BookGridRowModel {
         self.notify.reset();
     }
 
-    pub fn set_prefer_jp_title(&self, prefer_jp: bool) {
-        let mut guard = self.prefer_jp_title.borrow_mut();
-        if *guard == prefer_jp {
+    pub fn set_title_mode(&self, mode: TitleDisplayMode) {
+        let mut guard = self.title_mode.borrow_mut();
+        if *guard == mode {
             return;
         }
-        *guard = prefer_jp;
+        *guard = mode;
         drop(guard);
         self.notify.reset();
     }
@@ -142,6 +146,48 @@ impl BookGridRowModel {
 
     pub fn update_read_progress(&self, book_id: i64, last_read_page: u32) {
         self.mutate_book_field(book_id, |b| b.last_read_page = last_read_page);
+    }
+
+    pub fn update_thumb_rel_path(&self, book_id: i64, thumb_rel_path: String) {
+        self.thumb_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(book_id);
+        self.in_flight.borrow_mut().remove(&book_id);
+        self.mutate_book_field(book_id, |b| b.thumb_rel_path = thumb_rel_path);
+    }
+
+    pub fn set_selected_ids(&self, selected: &HashSet<i64>) {
+        *self.selected_ids.borrow_mut() = selected.clone();
+        self.notify.reset();
+    }
+
+    pub fn visible_book_ids(&self) -> Vec<i64> {
+        self.books.borrow().iter().map(|b| b.id).collect()
+    }
+
+    pub fn book_display_title(&self, book_id: i64) -> Option<String> {
+        let pos = *self.book_index.borrow().get(&book_id)?;
+        let books = self.books.borrow();
+        let mode = *self.title_mode.borrow();
+        books.get(pos).map(|b| b.display_title(mode).to_string())
+    }
+
+    pub fn book_ids_in_range(&self, a: i64, b: i64) -> Vec<i64> {
+        let index = self.book_index.borrow();
+        let (Some(&pos_a), Some(&pos_b)) = (index.get(&a), index.get(&b)) else {
+            return vec![b];
+        };
+        let (start, end) = if pos_a <= pos_b {
+            (pos_a, pos_b)
+        } else {
+            (pos_b, pos_a)
+        };
+        let books = self.books.borrow();
+        books
+            .get(start..=end)
+            .map(|slice| slice.iter().map(|item| item.id).collect())
+            .unwrap_or_else(|| vec![b])
     }
 
     pub fn adjacent_book_ids(&self, book_id: i64) -> (Option<i64>, Option<i64>) {
@@ -199,11 +245,7 @@ impl BookGridRowModel {
             0.0
         };
 
-        let display_title = if *self.prefer_jp_title.borrow() && !book.title_jp.trim().is_empty() {
-            &book.title_jp
-        } else {
-            &book.title
-        };
+        let display_title = book.display_title(*self.title_mode.borrow());
 
         BookCardData {
             valid: true,
@@ -212,9 +254,11 @@ impl BookGridRowModel {
             format_badge: book.file_format.display_badge().into(),
             language_badge: book.language_badge.clone().into(),
             page_count: book.page_count as i32,
+            last_read_page: book.last_read_page as i32,
             rating: book.rating as i32,
             progress_ratio,
             is_favorited: book.is_favorited,
+            selected: self.selected_ids.borrow().contains(&book.id),
             cover,
         }
     }

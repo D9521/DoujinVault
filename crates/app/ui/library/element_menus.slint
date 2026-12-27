@@ -1,0 +1,255 @@
+// Element-specific right-click context menus for View A (Library Home):
+// 1 = Grid Background, 2 = Collection Row, 3 = Smart Collection Row,
+// 4 = Sidebar Tag Row, 5 = Active Filter Chip, 6 = Search Input Box.
+
+import { Tokens } from "../tokens.slint";
+import { ContextMenuItem } from "context_menu.slint";
+
+export component LibraryElementContextMenu inherits Rectangle {
+    in property <int> menu-kind: 0;
+    in property <length> anchor-x: 100px;
+    in property <length> anchor-y: 100px;
+
+    // Context payloads
+    in property <int> target-id: -1;
+    in property <string> target-label: "";
+    in property <string> target-value: "";
+    in property <string> target-namespace: "";
+    in property <bool> target-negated: false;
+
+    // Grid / search live state
+    in property <bool> sort-asc: false;
+    in property <int> card-density: 1;
+    in property <int> cover-fit: 0;
+    in property <bool> selection-mode: false;
+    in property <int> filtered-count: 0;
+    in property <bool> has-active-filters: false;
+    in property <string> search-text: "";
+    in property <int> search-history-count: 0;
+
+    callback dismissed();
+
+    // Grid background actions
+    callback trigger-scan();
+    callback toggle-sort-dir();
+    callback cycle-card-density();
+    callback toggle-cover-fit();
+    callback toggle-selection-mode();
+    callback select-all-visible();
+    callback open-random-book();
+    callback reset-to-home();
+
+    // Collection & Smart Collection actions
+    callback open-collection(int);
+    callback start-rename-collection(int, string);
+    callback start-delete-collection(int);
+    callback apply-smart-collection(string);
+    callback start-rename-smart(int, string);
+    callback start-delete-smart(int);
+
+    // Tag & Filter Chip actions
+    callback quick-tag-clicked(string, string, int);
+    callback toggle-filter-chip-negation(int);
+    callback remove-filter-chip(int);
+
+    // Clipboard & Search Input actions
+    callback copy-text(string, string);
+    callback paste-into-search(bool);
+    callback clear-search();
+    callback open-search-history();
+
+    width: 100%;
+    height: 100%;
+
+    TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.dismissed();
+            }
+        }
+    }
+
+    menu-box := Rectangle {
+        property <length> menu-w: 224px;
+        property <length> menu-h: Math.min(parent.height - 24px, menu-col.preferred-height);
+
+        x: Math.max(12px, Math.min(root.anchor-x, parent.width - self.menu-w - 12px));
+        y: Math.max(12px, Math.min(root.anchor-y, parent.height - self.menu-h - 12px));
+        width: self.menu-w;
+        height: self.menu-h;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        clip: true;
+
+        TouchArea {}
+
+        menu-col := VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+
+            // 1: Library Grid Background
+            if root.menu-kind == 1 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "掃描書庫（F5）";
+                    clicked => { root.dismissed(); root.trigger-scan(); }
+                }
+                if root.filtered-count > 0 : ContextMenuItem {
+                    label: "隨機推薦一本";
+                    clicked => { root.dismissed(); root.open-random-book(); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: root.sort-asc ? "切換為降冪排序（↓）" : "切換為升冪排序（↑）";
+                    clicked => { root.dismissed(); root.toggle-sort-dir(); }
+                }
+                ContextMenuItem {
+                    label: root.card-density == 0 ? "切換卡片密度（目前：緊湊）"
+                        : (root.card-density == 2 ? "切換卡片密度（目前：寬敞）" : "切換卡片密度（目前：標準）");
+                    clicked => { root.dismissed(); root.cycle-card-density(); }
+                }
+                ContextMenuItem {
+                    label: root.cover-fit == 1 ? "封面顯示：切換為裁切填滿" : "封面顯示：切換為完整顯示";
+                    clicked => { root.dismissed(); root.toggle-cover-fit(); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: root.selection-mode ? "退出多選模式" : "進入多選模式";
+                    clicked => { root.dismissed(); root.toggle-selection-mode(); }
+                }
+                if root.filtered-count > 0 : ContextMenuItem {
+                    label: "全選目前列表（" + root.filtered-count + " 本）";
+                    clicked => { root.dismissed(); root.select-all-visible(); }
+                }
+                if root.has-active-filters : ContextMenuItem {
+                    label: "清除篩選並回首頁";
+                    clicked => { root.dismissed(); root.reset-to-home(); }
+                }
+            }
+
+            // 2: Collection Row
+            if root.menu-kind == 2 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "開啟此收藏夾";
+                    clicked => { root.dismissed(); root.open-collection(root.target-id); }
+                }
+                ContextMenuItem {
+                    label: "重新命名收藏夾";
+                    clicked => { root.dismissed(); root.start-rename-collection(root.target-id, root.target-label); }
+                }
+                ContextMenuItem {
+                    label: "複製收藏夾名稱";
+                    clicked => { root.dismissed(); root.copy-text(root.target-label, "收藏夾名稱"); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "刪除收藏夾";
+                    danger: true;
+                    clicked => { root.dismissed(); root.start-delete-collection(root.target-id); }
+                }
+            }
+
+            // 3: Smart Collection Row
+            if root.menu-kind == 3 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "套用此智慧篩選";
+                    clicked => { root.dismissed(); root.apply-smart-collection(root.target-value); }
+                }
+                ContextMenuItem {
+                    label: "複製篩選語法";
+                    clicked => { root.dismissed(); root.copy-text(root.target-value, "智慧篩選語法"); }
+                }
+                ContextMenuItem {
+                    label: "重新命名";
+                    clicked => { root.dismissed(); root.start-rename-smart(root.target-id, root.target-label); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "刪除智慧收藏夾";
+                    danger: true;
+                    clicked => { root.dismissed(); root.start-delete-smart(root.target-id); }
+                }
+            }
+
+            // 4: Sidebar Popular Tag Row
+            if root.menu-kind == 4 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "篩選此標籤";
+                    clicked => { root.dismissed(); root.quick-tag-clicked(root.target-namespace, root.target-value, 0); }
+                }
+                ContextMenuItem {
+                    label: "疊加此標籤（AND）";
+                    clicked => { root.dismissed(); root.quick-tag-clicked(root.target-namespace, root.target-value, 1); }
+                }
+                ContextMenuItem {
+                    label: "排除此標籤（NOT）";
+                    clicked => { root.dismissed(); root.quick-tag-clicked(root.target-namespace, root.target-value, 2); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "複製標籤名稱";
+                    clicked => { root.dismissed(); root.copy-text(root.target-label, "標籤"); }
+                }
+                ContextMenuItem {
+                    label: "複製查詢語法";
+                    clicked => { root.dismissed(); root.copy-text(root.target-namespace + ":" + root.target-value, "標籤查詢語法"); }
+                }
+            }
+
+            // 5: Active Filter Chip
+            if root.menu-kind == 5 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: root.target-negated ? "改為包含此條件" : "改為排除此條件";
+                    clicked => { root.dismissed(); root.toggle-filter-chip-negation(root.target-id); }
+                }
+                ContextMenuItem {
+                    label: "複製此條件";
+                    clicked => { root.dismissed(); root.copy-text(root.target-value, "篩選條件"); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "移除此條件";
+                    danger: true;
+                    clicked => { root.dismissed(); root.remove-filter-chip(root.target-id); }
+                }
+                ContextMenuItem {
+                    label: "清除全部篩選條件";
+                    danger: true;
+                    clicked => { root.dismissed(); root.reset-to-home(); }
+                }
+            }
+
+            // 6: Search Input Box
+            if root.menu-kind == 6 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "貼上並搜尋";
+                    clicked => { root.dismissed(); root.paste-into-search(true); }
+                }
+                ContextMenuItem {
+                    label: "貼上文字";
+                    clicked => { root.dismissed(); root.paste-into-search(false); }
+                }
+                if root.search-text != "" : ContextMenuItem {
+                    label: "複製搜尋內容";
+                    clicked => { root.dismissed(); root.copy-text(root.search-text, "搜尋內容"); }
+                }
+                if root.search-text != "" : ContextMenuItem {
+                    label: "清空搜尋框";
+                    clicked => { root.dismissed(); root.clear-search(); }
+                }
+                if root.search-history-count > 0 : Rectangle { height: 1px; background: Tokens.border; }
+                if root.search-history-count > 0 : ContextMenuItem {
+                    label: "開啟搜尋歷史紀錄";
+                    clicked => { root.dismissed(); root.open-search-history(); }
+                }
+            }
+        }
+    }
+}

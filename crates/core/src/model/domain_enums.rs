@@ -13,6 +13,7 @@ pub enum BookFormat {
     Rar,
     Epub,
     Pdf,
+    Dir,
 }
 
 impl BookFormat {
@@ -24,6 +25,7 @@ impl BookFormat {
             Self::Rar => "rar",
             Self::Epub => "epub",
             Self::Pdf => "pdf",
+            Self::Dir => "dir",
         }
     }
 
@@ -35,6 +37,7 @@ impl BookFormat {
             Self::Rar => "RAR",
             Self::Epub => "EPUB",
             Self::Pdf => "PDF",
+            Self::Dir => "DIR",
         }
     }
 
@@ -50,7 +53,17 @@ impl BookFormat {
         }
     }
 
+    pub fn from_str_db(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "dir" | "folder" => Some(Self::Dir),
+            other => Self::from_extension(other),
+        }
+    }
+
     pub fn from_path(path: &Path) -> Option<Self> {
+        if path.is_dir() {
+            return Some(Self::Dir);
+        }
         path.extension()
             .and_then(|e| e.to_str())
             .and_then(Self::from_extension)

@@ -10,11 +10,11 @@ use doujinvault_core::cache::{
     DETAIL_COVER_MAX_WIDTH, DETAIL_COVER_MIN_WIDTH, DETAIL_PAGE_THUMB_MAX_WIDTH,
     DETAIL_PAGE_THUMB_MIN_WIDTH, DecodedImage, GRID_THUMB_MAX_WIDTH, GRID_THUMB_MIN_WIDTH,
     GenerationCounter, PageCache, PageRenderKey, ReaderRenderConfig, ThumbCache,
-    compute_reader_page_layout, decode_and_prescale, decode_raw_rgba,
+    compute_reader_page_layout_with_strip_width, decode_and_prescale, decode_raw_rgba,
     plan_preload_indices_with_ahead, render_page_from_raw,
 };
 use doujinvault_core::model::{BookFormat, ViewMode};
-use doujinvault_core::reader_nav::should_show_double_spread;
+use doujinvault_core::reader_nav::should_show_double_spread_with_offset;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -450,7 +450,7 @@ impl<F: Fn(ReaderEvent)> ReaderWorkerState<'_, F> {
             params.render_config,
             params.force_solo_page,
         );
-        let layout = compute_reader_page_layout(
+        let layout = compute_reader_page_layout_with_strip_width(
             raw.width,
             raw.height,
             params.render_config.viewport_w as f32,
@@ -459,6 +459,7 @@ impl<F: Fn(ReaderEvent)> ReaderWorkerState<'_, F> {
             params.render_config.view_mode,
             params.render_config.zoom(),
             is_double_spread,
+            params.render_config.strip_width_px,
         );
         let Ok(rendered) = render_page_from_raw(
             &raw,
@@ -574,31 +575,31 @@ fn resolve_page_double_spread(
     if force_solo_page == Some(page_index) {
         return false;
     }
-    if config.double_page_single_cover && page_index == 0 {
+    let solo_prefix =
+        usize::from(config.double_page_single_cover) + usize::from(config.double_page_offset != 0);
+    if page_index < solo_prefix {
         return false;
     }
     if page_index == pinned_page + 1
         && force_solo_page != Some(pinned_page)
-        && should_show_double_spread(
+        && should_show_double_spread_with_offset(
             pinned_page,
             page_count,
             false,
             config.double_page_single_cover,
+            config.double_page_offset,
         )
     {
         return true;
     }
-    if should_show_double_spread(
+    if should_show_double_spread_with_offset(
         page_index,
         page_count,
         false,
         config.double_page_single_cover,
+        config.double_page_offset,
     ) {
         return true;
     }
-    if config.double_page_single_cover {
-        page_index >= 2 && page_index.is_multiple_of(2)
-    } else {
-        !page_index.is_multiple_of(2)
-    }
+    (page_index - solo_prefix) % 2 == 1
 }

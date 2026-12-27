@@ -7,8 +7,13 @@ export component BookCard inherits Rectangle {
     in property <BookCardData> data;
     in property <int> card-density: 1; // 0=Compact, 1=Standard, 2=Spacious
     in property <int> cover-fit: 0;    // 0=Cover, 1=Contain
+    in property <bool> selection-mode: false;
     callback open-book(int);
+    callback read-book(int, int);
     callback toggle-favorite(int);
+    callback toggle-select(int, bool);
+    callback context-menu-requested(int, int, bool, int, bool, length, length);
+    callback empty-context-menu-requested(length, length);
 
     property <bool> is-hovered: false;
     property <length> cover-h: card-density == 0 ? 240px : (card-density == 2 ? 336px : 282px);
@@ -16,10 +21,21 @@ export component BookCard inherits Rectangle {
 
     height: root.cover-h + root.footer-h;
     border-radius: Tokens.radius-md;
-    background: !data.valid ? transparent : (root.is-hovered ? Tokens.bg-hover : Tokens.bg-surface);
-    border-width: data.valid ? 1px : 0px;
-    border-color: root.is-hovered ? #424252 : Tokens.border;
+    background: !data.valid ? transparent : (data.selected ? Tokens.accent-soft : (root.is-hovered ? Tokens.bg-hover : Tokens.bg-surface));
+    border-width: data.valid ? (data.selected ? 2px : 1px) : 0px;
+    border-color: data.selected ? Tokens.accent : (root.is-hovered ? #424252 : Tokens.border);
     clip: true;
+
+    if !data.valid : TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                root.empty-context-menu-requested(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
+    }
 
     if data.valid : VerticalLayout {
         padding: 0px;
@@ -40,13 +56,66 @@ export component BookCard inherits Rectangle {
 
             card-ta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.open-book(root.data.id); }
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.up) {
+                        if (ev.button == PointerEventButton.right) {
+                            root.context-menu-requested(
+                                root.data.id,
+                                root.data.last-read-page,
+                                root.data.is-favorited,
+                                root.data.rating,
+                                root.data.selected,
+                                self.absolute-position.x + self.mouse-x,
+                                self.absolute-position.y + self.mouse-y
+                            );
+                        } else if (ev.button == PointerEventButton.left) {
+                            if (root.selection-mode || ev.modifiers.control || ev.modifiers.shift) {
+                                root.toggle-select(root.data.id, ev.modifiers.shift);
+                            } else {
+                                root.open-book(root.data.id);
+                            }
+                        }
+                    }
+                }
                 changed has-hover => { root.is-hovered = self.has-hover; }
+            }
+
+            // Hover / Multi-select Checkbox (top-left, shifts format badge when visible)
+            Rectangle {
+                x: 8px;
+                y: 8px;
+                width: 24px;
+                height: 24px;
+                border-radius: 5px;
+                opacity: (root.selection-mode || root.data.selected || card-ta.has-hover || sel-ta.has-hover || qr-ta.has-hover) ? 1.0 : 0.0;
+                background: root.data.selected ? Tokens.accent : #0A0A0CD8;
+                border-width: 1.5px;
+                border-color: root.data.selected ? Tokens.accent : #FFFFFFAA;
+
+                Text {
+                    text: root.data.selected ? "✓" : "";
+                    color: #FFFFFF;
+                    font-family: Tokens.font-family;
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                sel-ta := TouchArea {
+                    enabled: root.selection-mode || root.data.selected || card-ta.has-hover || self.has-hover;
+                    mouse-cursor: pointer;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                            root.toggle-select(root.data.id, ev.modifiers.shift);
+                        }
+                    }
+                }
             }
 
             // Top-left format badge + optional rating pill (vector StarIcon)
             HorizontalLayout {
-                x: 8px;
+                x: (root.selection-mode || root.data.selected || card-ta.has-hover || sel-ta.has-hover || qr-ta.has-hover) ? 38px : 8px;
                 y: 8px;
                 height: 22px;
                 spacing: 4px;
@@ -119,6 +188,31 @@ export component BookCard inherits Rectangle {
                 }
             }
 
+            // Hover Quick-Read CTA pill (#3)
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - 62px;
+                width: 92px;
+                height: 28px;
+                border-radius: 14px;
+                opacity: (!root.selection-mode && (card-ta.has-hover || qr-ta.has-hover)) ? 1.0 : 0.0;
+                background: qr-ta.has-hover ? Tokens.accent-hover : #E04868E8;
+                Text {
+                    text: root.data.last-read-page > 0 ? "▶ 繼續閱讀" : "▶ 立即閱讀";
+                    color: #FFFFFF;
+                    font-family: Tokens.font-family;
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                qr-ta := TouchArea {
+                    enabled: !root.selection-mode && (card-ta.has-hover || self.has-hover);
+                    mouse-cursor: pointer;
+                    clicked => { root.read-book(root.data.id, root.data.last-read-page); }
+                }
+            }
+
             // Bottom-left language badge
             if root.data.language-badge != "" : Rectangle {
                 x: 8px;
@@ -177,9 +271,29 @@ export component BookCard inherits Rectangle {
         // Spacious 2-line title footer
         Rectangle {
             height: root.footer-h;
-            TouchArea {
+            ft-ta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.open-book(root.data.id); }
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.up) {
+                        if (ev.button == PointerEventButton.right) {
+                            root.context-menu-requested(
+                                root.data.id,
+                                root.data.last-read-page,
+                                root.data.is-favorited,
+                                root.data.rating,
+                                root.data.selected,
+                                self.absolute-position.x + self.mouse-x,
+                                self.absolute-position.y + self.mouse-y
+                            );
+                        } else if (ev.button == PointerEventButton.left) {
+                            if (root.selection-mode || ev.modifiers.control || ev.modifiers.shift) {
+                                root.toggle-select(root.data.id, ev.modifiers.shift);
+                            } else {
+                                root.open-book(root.data.id);
+                            }
+                        }
+                    }
+                }
             }
             Text {
                 x: 10px;

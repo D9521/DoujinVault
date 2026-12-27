@@ -2,11 +2,16 @@
 
 use super::{AppController, with_controller};
 use crate::ui_helpers::{build_taxonomy_rows, format_tag_token, tag_to_chip};
-use crate::{AutocompleteItem, CollectionItem, TagChipData};
+use crate::{
+    AutocompleteItem, CollectionItem, FilterChipItem, SearchHistoryItem, SmartCollectionItem,
+    TagChipData,
+};
 use doujinvault_core::cache::compute_grid_thumb_decode_width;
-use doujinvault_core::db::query::SearchQuery;
+use doujinvault_core::db::query::{
+    SearchQuery, extract_filter_chips, remove_filter_token, toggle_filter_negation,
+};
 use doujinvault_core::model::{
-    CardDensity, LibraryScope, SortOrder, TagNamespace, TaxonomyCategory, TaxonomySort,
+    CardDensity, CoverFit, LibraryScope, SortOrder, TagNamespace, TaxonomyCategory, TaxonomySort,
 };
 use slint::{ModelRc, VecModel};
 use std::time::Duration;
@@ -57,6 +62,27 @@ impl AppController {
                 .collect();
             win.set_collections(ModelRc::new(VecModel::from(ui_cols)));
         }
+        if let Ok(smarts) = self.db.list_smart_collections() {
+            let ui_smarts: Vec<SmartCollectionItem> = smarts
+                .into_iter()
+                .map(|s| SmartCollectionItem {
+                    id: s.id as i32,
+                    name: s.name.into(),
+                    query_text: s.query_text.into(),
+                })
+                .collect();
+            win.set_smart_collections(ModelRc::new(VecModel::from(ui_smarts)));
+        }
+        if let Ok(hist) = self.db.list_search_history(20) {
+            let ui_hist: Vec<SearchHistoryItem> = hist
+                .into_iter()
+                .map(|h| SearchHistoryItem {
+                    query: h.query.into(),
+                    use_count: h.use_count as i32,
+                })
+                .collect();
+            win.set_search_history(ModelRc::new(VecModel::from(ui_hist)));
+        }
 
         if let Ok(langs) = self.db.list_popular_tags(Some(TagNamespace::Language), 5) {
             let chips: Vec<TagChipData> = langs
@@ -76,8 +102,29 @@ impl AppController {
         }
     }
 
+    pub(super) fn active_search_query(&self) -> SearchQuery {
+        SearchQuery::parse_with_dir(&self.search_text, self.scope, self.sort, self.sort_dir)
+    }
+
+    pub(super) fn sync_filter_chips(&self) {
+        let Some(win) = self.win.upgrade() else {
+            return;
+        };
+        let chips: Vec<FilterChipItem> = extract_filter_chips(&self.search_text)
+            .into_iter()
+            .map(|c| FilterChipItem {
+                token_index: c.token_index as i32,
+                raw_token: c.raw_token.into(),
+                label: c.label.into(),
+                negated: c.negated,
+            })
+            .collect();
+        win.set_filter_chips(ModelRc::new(VecModel::from(chips)));
+    }
+
     pub(super) fn refresh_library(&self) {
-        let query = SearchQuery::parse(&self.search_text, self.scope, self.sort);
+        self.sync_filter_chips();
+        let query = self.active_search_query();
         match self.db.query_books(&query, 50_000, 0) {
             Ok((books, total)) => {
                 self.grid_model.set_books(books);
@@ -134,6 +181,7 @@ impl AppController {
         };
 
         if clean.is_empty() {
+            self.autocomplete_tokens.clear();
             win.set_autocomplete_items(ModelRc::new(VecModel::<AutocompleteItem>::default()));
             self.search_debounce_timer.stop();
             self.refresh_library();
@@ -149,6 +197,7 @@ impl AppController {
         );
 
         if let Ok(tags) = self.db.autocomplete_tags(clean, 8) {
+            let mut tokens = Vec::with_capacity(tags.len());
             let items: Vec<AutocompleteItem> = tags
                 .into_iter()
                 .map(|t| {
@@ -158,6 +207,7 @@ impl AppController {
                         format!("{} ({})", t.name_zh, t.name)
                     };
                     let token = format_tag_token(t.namespace.as_str(), &t.name);
+                    tokens.push(token.clone());
                     AutocompleteItem {
                         namespace: t.namespace.as_str().into(),
                         name: t.name.into(),
@@ -167,7 +217,17 @@ impl AppController {
                     }
                 })
                 .collect();
+            self.autocomplete_tokens = tokens;
             win.set_autocomplete_items(ModelRc::new(VecModel::from(items)));
+        }
+    }
+
+    pub(super) fn confirm_autocomplete_index(&mut self, index: i32) {
+        let Ok(idx) = usize::try_from(index) else {
+            return;
+        };
+        if let Some(token) = self.autocomplete_tokens.get(idx).cloned() {
+            self.apply_autocomplete_token(&token);
         }
     }
 
@@ -184,6 +244,7 @@ impl AppController {
             parts.push(token.to_string());
         }
         self.search_text = format!("{} ", parts.join(" "));
+        self.autocomplete_tokens.clear();
         if let Some(win) = self.win.upgrade() {
             win.set_search_text(self.search_text.clone().into());
             win.set_autocomplete_items(ModelRc::new(VecModel::<AutocompleteItem>::default()));
@@ -193,10 +254,108 @@ impl AppController {
 
     pub(super) fn set_sort_order(&mut self, idx: i32) {
         self.sort = SortOrder::from_index(idx);
+        self.sort_dir = self.sort.default_direction();
+        self.settings.default_sort_order = self.sort;
+        self.settings.default_sort_asc = self.sort_dir.is_asc();
+        let _ = self.db.save_settings(&self.settings);
         if let Some(win) = self.win.upgrade() {
             win.set_sort_order(idx.clamp(0, 4));
+            win.set_sort_asc(self.sort_dir.is_asc());
         }
         self.refresh_library();
+    }
+
+    pub(super) fn toggle_sort_dir(&mut self) {
+        self.sort_dir = self.sort_dir.toggled();
+        self.settings.default_sort_asc = self.sort_dir.is_asc();
+        let _ = self.db.save_settings(&self.settings);
+        if let Some(win) = self.win.upgrade() {
+            win.set_sort_asc(self.sort_dir.is_asc());
+        }
+        self.refresh_library();
+    }
+
+    pub(super) fn cycle_card_density(&mut self) {
+        self.settings.card_density = match self.settings.card_density {
+            CardDensity::Compact => CardDensity::Standard,
+            CardDensity::Standard => CardDensity::Spacious,
+            CardDensity::Spacious => CardDensity::Compact,
+        };
+        let _ = self.db.save_settings(&self.settings);
+        if let Some(win) = self.win.upgrade() {
+            win.set_library_card_density(self.settings.card_density.to_index());
+        }
+        self.apply_grid_layout(self.last_grid_width);
+    }
+
+    pub(super) fn toggle_cover_fit(&mut self) {
+        self.settings.cover_fit = match self.settings.cover_fit {
+            CoverFit::Cover => CoverFit::Contain,
+            CoverFit::Contain => CoverFit::Cover,
+        };
+        let _ = self.db.save_settings(&self.settings);
+        if let Some(win) = self.win.upgrade() {
+            win.set_library_cover_fit(self.settings.cover_fit.to_index());
+        }
+    }
+
+    pub(super) fn on_sidebar_toggled(&self, open: bool) {
+        let _ = self
+            .db
+            .save_kv_setting("sidebar_open", if open { "1" } else { "0" });
+    }
+
+    pub(super) fn toggle_quick_filter(&mut self, token: &str) {
+        let mut tokens: Vec<String> = self
+            .search_text
+            .split_whitespace()
+            .map(ToString::to_string)
+            .collect();
+        if let Some(pos) = tokens.iter().position(|t| t.eq_ignore_ascii_case(token)) {
+            tokens.remove(pos);
+        } else {
+            // Mutually exclusive status filters replace each other cleanly.
+            if token.starts_with("status:") {
+                tokens.retain(|t| !t.to_ascii_lowercase().starts_with("status:"));
+            }
+            tokens.push(token.to_string());
+        }
+        self.search_text = tokens.join(" ");
+        if let Some(win) = self.win.upgrade() {
+            win.set_search_text(self.search_text.clone().into());
+        }
+        self.refresh_library();
+    }
+
+    pub(super) fn remove_filter_chip(&mut self, token_index: i32) {
+        let Ok(idx) = usize::try_from(token_index) else {
+            return;
+        };
+        self.search_text = remove_filter_token(&self.search_text, idx);
+        if let Some(win) = self.win.upgrade() {
+            win.set_search_text(self.search_text.clone().into());
+        }
+        self.refresh_library();
+    }
+
+    pub(super) fn toggle_filter_chip_negation(&mut self, token_index: i32) {
+        let Ok(idx) = usize::try_from(token_index) else {
+            return;
+        };
+        self.search_text = toggle_filter_negation(&self.search_text, idx);
+        if let Some(win) = self.win.upgrade() {
+            win.set_search_text(self.search_text.clone().into());
+        }
+        self.refresh_library();
+    }
+
+    pub(super) fn open_scoped_random_book(&mut self) {
+        let query = self.active_search_query();
+        match self.db.get_random_book_id_for_query(&query) {
+            Ok(Some(id)) => self.open_book_detail(id),
+            Ok(None) => self.show_toast("目前篩選範圍內尚無作品可隨機推薦"),
+            Err(e) => self.show_toast(&format!("隨機挑選失敗：{e}")),
+        }
     }
 
     pub(super) fn reset_to_home(&mut self) {
@@ -257,5 +416,113 @@ impl AppController {
             win.set_search_text(self.search_text.clone().into());
         }
         self.refresh_library();
+    }
+
+    // ── Search History & Smart Collections (#17) ─────────────────────────────
+
+    pub(super) fn submit_search(&mut self, text: &str) {
+        self.search_debounce_timer.stop();
+        self.search_text = text.to_string();
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            let _ = self.db.record_search_history(trimmed);
+            self.refresh_sidebar();
+        }
+        self.refresh_library();
+    }
+
+    pub(super) fn paste_clipboard_into_search(&mut self, submit_immediately: bool) {
+        let Some(raw) = crate::win_platform::read_text_from_clipboard() else {
+            self.show_toast("剪貼簿中沒有可用的文字");
+            return;
+        };
+        let cleaned = raw.lines().next().unwrap_or("").trim().to_string();
+        if cleaned.is_empty() {
+            self.show_toast("剪貼簿文字為空");
+            return;
+        }
+        if let Some(win) = self.win.upgrade() {
+            win.set_search_text(cleaned.clone().into());
+            win.invoke_focus_library_search();
+        }
+        if submit_immediately {
+            self.submit_search(&cleaned);
+        } else {
+            self.on_search_edited(&cleaned);
+        }
+    }
+
+    pub(super) fn apply_search_history(&mut self, query: &str) {
+        self.search_debounce_timer.stop();
+        self.search_text = query.to_string();
+        let trimmed = query.trim();
+        if !trimmed.is_empty() {
+            let _ = self.db.record_search_history(trimmed);
+        }
+        if let Some(win) = self.win.upgrade() {
+            win.set_search_text(self.search_text.clone().into());
+        }
+        self.refresh_sidebar();
+        self.refresh_library();
+    }
+
+    pub(super) fn delete_search_history(&self, query: &str) {
+        if let Err(e) = self.db.delete_search_history_item(query) {
+            self.show_toast(&format!("刪除搜尋紀錄失敗：{e}"));
+            return;
+        }
+        self.refresh_sidebar();
+    }
+
+    pub(super) fn clear_search_history(&self) {
+        if let Err(e) = self.db.clear_search_history() {
+            self.show_toast(&format!("清空搜尋紀錄失敗：{e}"));
+            return;
+        }
+        self.refresh_sidebar();
+        self.show_toast("已清空搜尋歷史紀錄");
+    }
+
+    pub(super) fn save_current_as_smart_collection(&self, name: &str) {
+        let query = self.search_text.trim();
+        if query.is_empty() {
+            self.show_toast("請先輸入搜尋條件再存為智慧收藏夾");
+            return;
+        }
+        match self.db.create_smart_collection(name, query) {
+            Ok(_) => {
+                self.refresh_sidebar();
+                self.show_toast(&format!("已建立智慧收藏夾「{}」", name.trim()));
+            }
+            Err(e) => self.show_toast(&format!("建立智慧收藏夾失敗：{e}")),
+        }
+    }
+
+    pub(super) fn apply_smart_collection(&mut self, query: &str) {
+        self.search_debounce_timer.stop();
+        self.scope = LibraryScope::All;
+        self.search_text = query.to_string();
+        if let Some(win) = self.win.upgrade() {
+            win.set_active_scope(0);
+            win.set_active_collection_id(-1);
+            win.set_search_text(self.search_text.clone().into());
+        }
+        self.refresh_library();
+    }
+
+    pub(super) fn rename_smart_collection(&self, id: i64, name: &str) {
+        if let Err(e) = self.db.rename_smart_collection(id, name) {
+            self.show_toast(&format!("重新命名智慧收藏夾失敗：{e}"));
+            return;
+        }
+        self.refresh_sidebar();
+    }
+
+    pub(super) fn delete_smart_collection(&self, id: i64) {
+        if let Err(e) = self.db.delete_smart_collection(id) {
+            self.show_toast(&format!("刪除智慧收藏夾失敗：{e}"));
+            return;
+        }
+        self.refresh_sidebar();
     }
 }

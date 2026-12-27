@@ -16,6 +16,12 @@ export component SettingsTabMetadata inherits VerticalLayout {
     in property <bool> network-test-ok: false;
     in-out property <int> batch-interval-preset: 1;
     in-out property <bool> auto-fallback-ehentai: true;
+    in property <string> meta-health-api: "";
+    in property <bool> meta-health-api-ok: false;
+    in property <string> meta-health-dict: "";
+    in property <bool> meta-health-dict-ok: false;
+    in property <string> meta-health-offline: "";
+    in property <bool> meta-health-offline-ok: false;
 
     in-out property <bool> show-add-source: false;
     in-out property <string> new-source-name: "";
@@ -38,6 +44,46 @@ export component SettingsTabMetadata inherits VerticalLayout {
         font-family: Tokens.font-family;
         font-size: 16px;
         font-weight: 700;
+    }
+
+    // Metadata Readiness & Setup Checklist Card (#15)
+    Rectangle {
+        background: Tokens.bg-input;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.border;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+            Text {
+                text: "元數據就緒狀態總覽（檢核補全所需項目）";
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                font-weight: 700;
+            }
+            Text {
+                text: (root.meta-health-api-ok ? "✓ " : "○ ") + root.meta-health-api;
+                color: root.meta-health-api-ok ? #4ADE80 : Tokens.warn-fg;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-xs;
+                wrap: word-wrap;
+            }
+            Text {
+                text: (root.meta-health-dict-ok ? "✓ " : "○ ") + root.meta-health-dict;
+                color: root.meta-health-dict-ok ? #4ADE80 : Tokens.text-secondary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-xs;
+                wrap: word-wrap;
+            }
+            Text {
+                text: (root.meta-health-offline-ok ? "✓ " : "○ ") + root.meta-health-offline;
+                color: root.meta-health-offline-ok ? #4ADE80 : Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-xs;
+                wrap: word-wrap;
+            }
+        }
     }
 
     // nhentai Official API Key (masked via InputType.password)

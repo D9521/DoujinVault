@@ -1,8 +1,10 @@
 // View B: nhentai-authentic Two-Column Book Detail assembling TopBar, InfoPanel, Lazy Thumbnails & Modals.
 
-import { Tokens, TagGroupData, TagRowData, CollectionRowData, PageThumbRow, PageThumbSlot, CandidateItem } from "tokens.slint";
+import { Tokens, TagGroupData, TagRowData, CollectionRowData, PageThumbRow, PageThumbSlot, CandidateItem, RelatedBookItem } from "tokens.slint";
 import { DetailTopBar } from "detail/top_bar.slint";
 import { DetailInfoPanel } from "detail/info_panel.slint";
+import { DetailRelatedBooks } from "detail/related_books.slint";
+import { DetailElementContextMenu } from "detail/context_menu.slint";
 import { CandidatePickerOverlay } from "detail/candidate_picker.slint";
 import { MetadataEditorOverlay } from "metadata_editor.slint";
 import { ScrollView } from "std-widgets.slint";
@@ -10,12 +12,14 @@ import { ScrollView } from "std-widgets.slint";
 component ThumbCell inherits Rectangle {
     in property <PageThumbSlot> slot;
     callback jump-page(int);
+    callback set-cover-page(int);
+    callback context-menu-requested(int, length, length);
 
     height: 206px;
     border-radius: Tokens.radius-sm;
-    background: !slot.valid ? transparent : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
+    background: !slot.valid ? transparent : (ta.has-hover || cov-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface);
     border-width: slot.valid ? 1px : 0px;
-    border-color: ta.has-hover ? Tokens.accent : Tokens.border;
+    border-color: ta.has-hover || cov-ta.has-hover ? Tokens.accent : Tokens.border;
     clip: true;
 
     if slot.valid : VerticalLayout {
@@ -46,10 +50,43 @@ component ThumbCell inherits Rectangle {
     ta := TouchArea {
         enabled: root.slot.valid;
         mouse-cursor: root.slot.valid ? pointer : default;
-        clicked => {
-            if (root.slot.valid) {
-                root.jump-page(root.slot.page-index);
+        pointer-event(ev) => {
+            if (root.slot.valid && ev.kind == PointerEventKind.up) {
+                if (ev.button == PointerEventButton.right) {
+                    root.context-menu-requested(
+                        root.slot.page-index,
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
+                } else if (ev.button == PointerEventButton.left) {
+                    root.jump-page(root.slot.page-index);
+                }
             }
+        }
+    }
+
+    // Hover quick "設封面" badge (#14)
+    Rectangle {
+        x: parent.width - 54px;
+        y: 6px;
+        width: 48px;
+        height: 22px;
+        border-radius: 4px;
+        opacity: (root.slot.valid && (ta.has-hover || cov-ta.has-hover)) ? 1.0 : 0.0;
+        background: cov-ta.has-hover ? Tokens.accent : #0A0A0CD8;
+        Text {
+            text: "設封面";
+            color: #FFFFFF;
+            font-family: Tokens.font-family;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        cov-ta := TouchArea {
+            enabled: root.slot.valid && (ta.has-hover || self.has-hover);
+            mouse-cursor: pointer;
+            clicked => { root.set-cover-page(root.slot.page-index); }
         }
     }
 }
@@ -78,6 +115,7 @@ export component DetailView inherits Rectangle {
     in property <image> cover;
     in property <[TagGroupData]> tag-groups;
     in property <[CollectionRowData]> collection-rows;
+    in property <[RelatedBookItem]> related-books;
     in property <[PageThumbRow]> thumb-rows;
 
     in-out property <bool> show-raw-info: false;
@@ -87,6 +125,7 @@ export component DetailView inherits Rectangle {
     in property <[CandidateItem]> candidates;
 
     in-out property <bool> show-manual-editor: false;
+    in-out property <bool> manual-editor-dirty: false;
     in-out property <string> manual-title-text: "";
     in-out property <string> manual-title-jp-text: "";
     in-out property <string> manual-source-url-text: "";
@@ -99,6 +138,16 @@ export component DetailView inherits Rectangle {
     in-out property <bool> manual-batch-mode: false;
     in-out property <string> manual-tags-text: "";
 
+    // Element-specific right-click context menu state
+    in-out property <int> ctx-kind: 0;
+    property <length> ctx-x: 100px;
+    property <length> ctx-y: 100px;
+    property <int> ctx-target-id: -1;
+    property <string> ctx-target-label: "";
+    property <string> ctx-target-value: "";
+    property <string> ctx-target-ns: "";
+    property <bool> ctx-target-active: false;
+
     callback go-back();
     callback navigate-prev-book();
     callback navigate-next-book();
@@ -110,6 +159,14 @@ export component DetailView inherits Rectangle {
     callback start-reading(int);
     callback set-rating(int);
     callback toggle-collection(int);
+    callback create-and-attach-collection(string);
+    callback open-related-book(int);
+    callback read-related-book(int);
+    callback open-related-folder(int);
+    callback set-cover-page(int);
+    callback copy-page-image(int);
+    callback save-page-image(int);
+    callback paste-into-url(bool);
     callback open-folder();
     callback tag-clicked(string, string, int);
     callback import-by-url(string);
@@ -132,9 +189,18 @@ export component DetailView inherits Rectangle {
 
     background: Tokens.bg-window;
 
+    public function dismiss-popups() -> bool {
+        if (root.ctx-kind > 0) {
+            root.ctx-kind = 0;
+            return true;
+        }
+        return false;
+    }
+
     changed book-id => {
         detail-scroll.content-y = 0px;
         root.show-raw-info = false;
+        root.ctx-kind = 0;
         root.detail-scrolled(0.0, detail-scroll.visible-height / 1px, thumb-grid.y / 1px);
     }
     changed height => {
@@ -202,6 +268,7 @@ export component DetailView inherits Rectangle {
                     start-reading(p) => { root.start-reading(p); }
                     set-rating(r) => { root.set-rating(r); }
                     toggle-collection(cid) => { root.toggle-collection(cid); }
+                    create-and-attach-collection(name) => { root.create-and-attach-collection(name); }
                     open-folder => { root.open-folder(); }
                     tag-clicked(ns, n, m) => { root.tag-clicked(ns, n, m); }
                     import-by-url(u) => { root.import-by-url(u); }
@@ -210,6 +277,55 @@ export component DetailView inherits Rectangle {
                     search-third-party => { root.search-third-party(); }
                     open-settings => { root.open-settings(); }
                     open-manual-editor => { root.open-manual-editor(); }
+                    cover-context-menu(ax, ay) => {
+                        root.ctx-x = ax;
+                        root.ctx-y = ay;
+                        root.ctx-kind = 1;
+                    }
+                    title-context-menu(ax, ay) => {
+                        root.ctx-x = ax;
+                        root.ctx-y = ay;
+                        root.ctx-kind = 2;
+                    }
+                    tag-context-menu(ns, name, lbl, ax, ay) => {
+                        root.ctx-target-ns = ns;
+                        root.ctx-target-value = name;
+                        root.ctx-target-label = lbl;
+                        root.ctx-x = ax;
+                        root.ctx-y = ay;
+                        root.ctx-kind = 3;
+                    }
+                    tag-group-context-menu(grp, ax, ay) => {
+                        root.ctx-target-label = grp;
+                        root.ctx-x = ax;
+                        root.ctx-y = ay;
+                        root.ctx-kind = 4;
+                    }
+                    url-input-context-menu(ax, ay) => {
+                        root.ctx-x = ax;
+                        root.ctx-y = ay;
+                        root.ctx-kind = 7;
+                    }
+                    collection-context-menu(cid, cname, has, ax, ay) => {
+                        root.ctx-target-id = cid;
+                        root.ctx-target-label = cname;
+                        root.ctx-target-active = has;
+                        root.ctx-x = ax;
+                        root.ctx-y = ay;
+                        root.ctx-kind = 8;
+                    }
+                }
+
+                DetailRelatedBooks {
+                    items: root.related-books;
+                    open-book(id) => { root.open-related-book(id); }
+                    book-context-menu(id, title, ax, ay) => {
+                        root.ctx-target-id = id;
+                        root.ctx-target-label = title;
+                        root.ctx-x = ax;
+                        root.ctx-y = ay;
+                        root.ctx-kind = 6;
+                    }
                 }
 
                 Rectangle { height: 1px; background: Tokens.border; }
@@ -231,7 +347,7 @@ export component DetailView inherits Rectangle {
                             vertical-alignment: center;
                         }
                         Text {
-                            text: "（共 " + root.page-count + " 頁 · 點擊任意頁碼直接跳入閱讀）";
+                            text: "（共 " + root.page-count + " 頁 · 左鍵跳入閱讀 · 右鍵開啟頁面選單 · 點「設封面」指定為封面）";
                             color: Tokens.text-muted;
                             font-family: Tokens.font-family;
                             font-size: Tokens.font-xs;
@@ -252,12 +368,12 @@ export component DetailView inherits Rectangle {
                             padding-top: 6px;
                             padding-bottom: 6px;
                             spacing: 10px;
-                            ThumbCell { horizontal-stretch: 1; slot: row.s0; jump-page(p) => { root.start-reading(p); } }
-                            ThumbCell { horizontal-stretch: 1; slot: row.s1; jump-page(p) => { root.start-reading(p); } }
-                            ThumbCell { horizontal-stretch: 1; slot: row.s2; jump-page(p) => { root.start-reading(p); } }
-                            ThumbCell { horizontal-stretch: 1; slot: row.s3; jump-page(p) => { root.start-reading(p); } }
-                            ThumbCell { horizontal-stretch: 1; slot: row.s4; jump-page(p) => { root.start-reading(p); } }
-                            ThumbCell { horizontal-stretch: 1; slot: row.s5; jump-page(p) => { root.start-reading(p); } }
+                            ThumbCell { horizontal-stretch: 1; slot: row.s0; jump-page(p) => { root.start-reading(p); } set-cover-page(p) => { root.set-cover-page(p); } context-menu-requested(p, ax, ay) => { root.ctx-target-id = p; root.ctx-x = ax; root.ctx-y = ay; root.ctx-kind = 5; } }
+                            ThumbCell { horizontal-stretch: 1; slot: row.s1; jump-page(p) => { root.start-reading(p); } set-cover-page(p) => { root.set-cover-page(p); } context-menu-requested(p, ax, ay) => { root.ctx-target-id = p; root.ctx-x = ax; root.ctx-y = ay; root.ctx-kind = 5; } }
+                            ThumbCell { horizontal-stretch: 1; slot: row.s2; jump-page(p) => { root.start-reading(p); } set-cover-page(p) => { root.set-cover-page(p); } context-menu-requested(p, ax, ay) => { root.ctx-target-id = p; root.ctx-x = ax; root.ctx-y = ay; root.ctx-kind = 5; } }
+                            ThumbCell { horizontal-stretch: 1; slot: row.s3; jump-page(p) => { root.start-reading(p); } set-cover-page(p) => { root.set-cover-page(p); } context-menu-requested(p, ax, ay) => { root.ctx-target-id = p; root.ctx-x = ax; root.ctx-y = ay; root.ctx-kind = 5; } }
+                            ThumbCell { horizontal-stretch: 1; slot: row.s4; jump-page(p) => { root.start-reading(p); } set-cover-page(p) => { root.set-cover-page(p); } context-menu-requested(p, ax, ay) => { root.ctx-target-id = p; root.ctx-x = ax; root.ctx-y = ay; root.ctx-kind = 5; } }
+                            ThumbCell { horizontal-stretch: 1; slot: row.s5; jump-page(p) => { root.start-reading(p); } set-cover-page(p) => { root.set-cover-page(p); } context-menu-requested(p, ax, ay) => { root.ctx-target-id = p; root.ctx-x = ax; root.ctx-y = ay; root.ctx-kind = 5; } }
                         }
                     }
                 }
@@ -277,6 +393,7 @@ export component DetailView inherits Rectangle {
     if root.show-manual-editor : MetadataEditorOverlay {
         width: 100%;
         height: 100%;
+        is-dirty <=> root.manual-editor-dirty;
         title-text <=> root.manual-title-text;
         title-jp-text <=> root.manual-title-jp-text;
         source-url-text <=> root.manual-source-url-text;
@@ -300,5 +417,41 @@ export component DetailView inherits Rectangle {
         save-metadata(t, tjp, url, lang-idx, batch-mode, batch-txt) => {
             root.save-manual-metadata(t, tjp, url, lang-idx, batch-mode, batch-txt);
         }
+    }
+
+    if root.ctx-kind > 0 : DetailElementContextMenu {
+        menu-kind: root.ctx-kind;
+        anchor-x: root.ctx-x;
+        anchor-y: root.ctx-y;
+        target-id: root.ctx-target-id;
+        target-label: root.ctx-target-label;
+        target-value: root.ctx-target-value;
+        target-namespace: root.ctx-target-ns;
+        target-active: root.ctx-target-active;
+        title: root.title;
+        raw-filename: root.raw-filename;
+        file-path: root.file-path;
+        source-url: root.source-url;
+        last-read-page: root.last-read-page;
+        quick-url-input: root.quick-url-input;
+
+        dismissed => { root.ctx-kind = 0; }
+        start-reading(p) => { root.start-reading(p); }
+        open-folder => { root.open-folder(); }
+        open-manual-editor => { root.open-manual-editor(); }
+        open-source-url => { root.open-source-url(); }
+        copy-text(t, l) => { root.copy-text(t, l); }
+        copy-all-info => { root.copy-all-info(); }
+        copy-tag-group(g) => { root.copy-tag-group(g); }
+        tag-clicked(ns, n, m) => { root.tag-clicked(ns, n, m); }
+        set-cover-page(p) => { root.set-cover-page(p); }
+        copy-page-image(p) => { root.copy-page-image(p); }
+        save-page-image(p) => { root.save-page-image(p); }
+        open-related-book(id) => { root.open-related-book(id); }
+        read-related-book(id) => { root.read-related-book(id); }
+        open-related-folder(id) => { root.open-related-folder(id); }
+        toggle-collection(cid) => { root.toggle-collection(cid); }
+        paste-into-url(imp) => { root.paste-into-url(imp); }
+        clear-url-input => { root.quick-url-input = ""; }
     }
 }

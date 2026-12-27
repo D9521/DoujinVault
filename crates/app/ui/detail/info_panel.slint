@@ -125,6 +125,7 @@ export component DetailInfoPanel inherits HorizontalLayout {
     callback start-reading(int);
     callback set-rating(int);
     callback toggle-collection(int);
+    callback create-and-attach-collection(string);
     callback open-folder();
     callback tag-clicked(string, string, int);
     callback import-by-url(string);
@@ -133,6 +134,12 @@ export component DetailInfoPanel inherits HorizontalLayout {
     callback search-third-party();
     callback open-settings();
     callback open-manual-editor();
+    callback cover-context-menu(length, length);
+    callback collection-context-menu(int, string, bool, length, length);
+    callback title-context-menu(length, length);
+    callback tag-context-menu(string, string, string, length, length);
+    callback tag-group-context-menu(string, length, length);
+    callback url-input-context-menu(length, length);
 
     padding: 18px;
     spacing: 22px;
@@ -149,6 +156,9 @@ export component DetailInfoPanel inherits HorizontalLayout {
         set-rating(r) => { root.set-rating(r); }
         open-folder => { root.open-folder(); }
         toggle-collection(cid) => { root.toggle-collection(cid); }
+        create-and-attach-collection(name) => { root.create-and-attach-collection(name); }
+        cover-context-menu(ax, ay) => { root.cover-context-menu(ax, ay); }
+        collection-context-menu(cid, cname, has, ax, ay) => { root.collection-context-menu(cid, cname, has, ax, ay); }
     }
 
     // Right Column: Titles, #ID, Quick Copy, Wrapped Tag Pills, Completion Bar
@@ -157,30 +167,45 @@ export component DetailInfoPanel inherits HorizontalLayout {
         spacing: 9px;
         alignment: start;
 
-        TextInput {
-            text: root.title;
-            read-only: true;
-            single-line: false;
-            wrap: word-wrap;
-            color: #F7F7FC;
-            selection-background-color: Tokens.accent;
-            selection-foreground-color: #FFFFFF;
-            font-family: Tokens.font-family;
-            font-size: Tokens.font-xl;
-            font-weight: 700;
-        }
+        Rectangle {
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                        root.title-context-menu(
+                            self.absolute-position.x + self.mouse-x,
+                            self.absolute-position.y + self.mouse-y
+                        );
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                TextInput {
+                    text: root.title;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: #F7F7FC;
+                    selection-background-color: Tokens.accent;
+                    selection-foreground-color: #FFFFFF;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xl;
+                    font-weight: 700;
+                }
 
-        if root.title-jp != "" : TextInput {
-            text: root.title-jp;
-            read-only: true;
-            single-line: false;
-            wrap: word-wrap;
-            color: Tokens.text-secondary;
-            selection-background-color: Tokens.accent;
-            selection-foreground-color: #FFFFFF;
-            font-family: Tokens.font-family;
-            font-size: Tokens.font-lg;
-            font-weight: 500;
+                if root.title-jp != "" : TextInput {
+                    text: root.title-jp;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Tokens.text-secondary;
+                    selection-background-color: Tokens.accent;
+                    selection-foreground-color: #FFFFFF;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-lg;
+                    font-weight: 500;
+                }
+            }
         }
 
         // #GalleryID + Quick Copy Actions
@@ -262,7 +287,7 @@ export component DetailInfoPanel inherits HorizontalLayout {
         }
 
         Text {
-            text: "標籤分類（左鍵篩選 ｜ Shift+左鍵疊加 ｜ 右鍵排除 ｜ Ctrl+左鍵／中鍵複製 ｜ 點左側分類名複製整組）";
+            text: "標籤分類（左鍵篩選 ｜ Shift+左鍵疊加 ｜ 右鍵開啟選單 ｜ Ctrl+左鍵／中鍵複製 ｜ 點左側分類名複製整組）";
             color: Tokens.text-muted;
             font-family: Tokens.font-family;
             font-size: Tokens.font-xs;
@@ -290,7 +315,19 @@ export component DetailInfoPanel inherits HorizontalLayout {
                 }
                 grp-ta := TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.copy-tag-group(grp.group-label); }
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up) {
+                            if (ev.button == PointerEventButton.right) {
+                                root.tag-group-context-menu(
+                                    grp.group-label,
+                                    self.absolute-position.x + self.mouse-x,
+                                    self.absolute-position.y + self.mouse-y
+                                );
+                            } else if (ev.button == PointerEventButton.left) {
+                                root.copy-tag-group(grp.group-label);
+                            }
+                        }
+                    }
                 }
             }
             VerticalLayout {
@@ -348,7 +385,13 @@ export component DetailInfoPanel inherits HorizontalLayout {
                                     if (ev.button == PointerEventButton.middle || (ev.button == PointerEventButton.left && ev.modifiers.control)) {
                                         root.copy-text(tag.name, "標籤");
                                     } else if (ev.button == PointerEventButton.right) {
-                                        root.tag-clicked(tag.namespace, tag.name, 2);
+                                        root.tag-context-menu(
+                                            tag.namespace,
+                                            tag.name,
+                                            tag.label,
+                                            self.absolute-position.x + self.mouse-x,
+                                            self.absolute-position.y + self.mouse-y
+                                        );
                                     } else if (ev.button == PointerEventButton.left) {
                                         root.tag-clicked(tag.namespace, tag.name, ev.modifiers.shift ? 1 : 0);
                                     }
@@ -455,6 +498,17 @@ export component DetailInfoPanel inherits HorizontalLayout {
                 border-radius: Tokens.radius-sm;
                 border-width: 1px;
                 border-color: url-in.has-focus ? Tokens.accent : Tokens.border;
+
+                TouchArea {
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                            root.url-input-context-menu(
+                                self.absolute-position.x + self.mouse-x,
+                                self.absolute-position.y + self.mouse-y
+                            );
+                        }
+                    }
+                }
 
                 if root.quick-url-input == "" : Text {
                     x: 10px;

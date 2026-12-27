@@ -1,0 +1,308 @@
+// Floating bottom batch-action bar for multi-selected books (#4).
+
+import { Tokens, CollectionItem } from "../tokens.slint";
+
+component BatchPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: Tokens.radius-sm;
+    background: danger
+        ? (ta.has-hover ? #D63954 : #A82840)
+        : (primary
+            ? (ta.has-hover ? Tokens.accent-hover : Tokens.accent)
+            : (ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface));
+    border-width: (primary || danger) ? 0px : 1px;
+    border-color: Tokens.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            color: (primary || danger) ? #FFFFFF : Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: Tokens.font-xs;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LibraryBatchBar inherits Rectangle {
+    in property <int> selected-count: 0;
+    in property <[CollectionItem]> collections;
+
+    in-out property <int> active-popup: 0; // 0=none, 1=collections, 2=rating, 3=tag-input, 4=confirm-remove
+    in-out property <string> batch-tag-input: "";
+
+    callback select-all-visible();
+    callback clear-selection();
+    callback batch-add-collection(int);
+    callback batch-set-rating(int);
+    callback batch-add-tag(string);
+    callback batch-match-selected();
+    callback batch-remove-records();
+
+    height: 54px;
+    background: #1B1B24F5;
+    border-width: 1px;
+    border-color: Tokens.accent;
+    border-radius: Tokens.radius-md;
+
+    TouchArea {}
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+
+        HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+
+            Text {
+                text: "已選取 " + root.selected-count + " 本";
+                color: Tokens.accent;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-md;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            BatchPill { label: "全選"; clicked => { root.select-all-visible(); } }
+            BatchPill {
+                label: "清空";
+                clicked => {
+                    root.active-popup = 0;
+                    root.clear-selection();
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            if root.selected-count > 0 : VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 6px;
+
+                    BatchPill {
+                        label: "加入收藏夾";
+                        clicked => { root.active-popup = root.active-popup == 1 ? 0 : 1; }
+                    }
+                    BatchPill {
+                        label: "批量評分";
+                        clicked => { root.active-popup = root.active-popup == 2 ? 0 : 2; }
+                    }
+                    BatchPill {
+                        label: "批量加標籤";
+                        clicked => { root.active-popup = root.active-popup == 3 ? 0 : 3; }
+                    }
+                    BatchPill {
+                        label: "補全所選";
+                        primary: true;
+                        clicked => {
+                            root.active-popup = 0;
+                            root.batch-match-selected();
+                        }
+                    }
+                    BatchPill {
+                        label: "移除紀錄";
+                        danger: true;
+                        clicked => { root.active-popup = root.active-popup == 4 ? 0 : 4; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sub-popup 1: Pick Collection
+    if root.active-popup == 1 : Rectangle {
+        x: Math.max(16px, parent.width - 420px);
+        y: -(Math.min(240px, root.collections.length * 34px + 18px) + 8px);
+        width: 240px;
+        height: Math.min(240px, Math.max(54px, root.collections.length * 34px + 18px));
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        clip: true;
+        TouchArea {}
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            for col in root.collections : Rectangle {
+                height: 32px;
+                border-radius: Tokens.radius-sm;
+                background: col-ta.has-hover ? Tokens.bg-hover : transparent;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: col.name;
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                col-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.active-popup = 0;
+                        root.batch-add-collection(col.id);
+                    }
+                }
+            }
+        }
+    }
+
+    // Sub-popup 2: Batch Rating (0..5)
+    if root.active-popup == 2 : Rectangle {
+        x: Math.max(16px, parent.width - 340px);
+        y: -58px;
+        width: 268px;
+        height: 50px;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        TouchArea {}
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            alignment: center;
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+                alignment: center;
+                for r in [0, 1, 2, 3, 4, 5] : BatchPill {
+                    label: r == 0 ? "清除" : (r + "★");
+                    clicked => {
+                        root.active-popup = 0;
+                        root.batch-set-rating(r);
+                    }
+                }
+            }
+        }
+    }
+
+    // Sub-popup 3: Batch Add Tag
+    if root.active-popup == 3 : Rectangle {
+        x: Math.max(16px, parent.width - 420px);
+        y: -60px;
+        width: 396px;
+        height: 52px;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        TouchArea {}
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            alignment: center;
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Tokens.bg-input;
+                    border-radius: Tokens.radius-sm;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    if root.batch-tag-input == "" : Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text: "輸入標籤（如 female:glasses, artist:foo）";
+                        color: Tokens.text-muted;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text <=> root.batch-tag-input;
+                        color: Tokens.text-primary;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        vertical-alignment: center;
+                        accepted => {
+                            if (root.batch-tag-input != "") {
+                                root.batch-add-tag(root.batch-tag-input);
+                                root.batch-tag-input = "";
+                                root.active-popup = 0;
+                            }
+                        }
+                    }
+                }
+                BatchPill {
+                    label: "套用";
+                    primary: true;
+                    clicked => {
+                        if (root.batch-tag-input != "") {
+                            root.batch-add-tag(root.batch-tag-input);
+                            root.batch-tag-input = "";
+                            root.active-popup = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sub-popup 4: Confirm Remove Records (never deletes files on disk)
+    if root.active-popup == 4 : Rectangle {
+        x: Math.max(16px, parent.width - 420px);
+        y: -60px;
+        width: 404px;
+        height: 52px;
+        background: #2E1B22;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        TouchArea {}
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 10px;
+            alignment: center;
+            HorizontalLayout {
+                height: 30px;
+                spacing: 8px;
+                Text {
+                    text: "僅從書庫移除 " + root.selected-count + " 筆紀錄（不刪原檔）？";
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                BatchPill {
+                    label: "確認移除";
+                    danger: true;
+                    clicked => {
+                        root.active-popup = 0;
+                        root.batch-remove-records();
+                    }
+                }
+                BatchPill { label: "取消"; clicked => { root.active-popup = 0; } }
+            }
+        }
+    }
+}

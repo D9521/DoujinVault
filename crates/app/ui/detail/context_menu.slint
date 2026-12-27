@@ -1,0 +1,267 @@
+// Element-specific right-click context menus for View B (Book Detail):
+// 1 = Cover Image, 2 = Title / Header, 3 = Tag Pill, 4 = Tag Group Header,
+// 5 = Page Thumbnail, 6 = Related Book Card, 7 = Quick URL Input, 8 = Collection Pill.
+
+import { Tokens } from "../tokens.slint";
+import { ContextMenuItem } from "../library/context_menu.slint";
+
+export component DetailElementContextMenu inherits Rectangle {
+    in property <int> menu-kind: 0;
+    in property <length> anchor-x: 100px;
+    in property <length> anchor-y: 100px;
+
+    // Context payloads
+    in property <int> target-id: -1;         // page-index, related book id, or collection id
+    in property <string> target-label: "";   // display label / group label / title
+    in property <string> target-value: "";   // tag name / raw value
+    in property <string> target-namespace: "";
+    in property <bool> target-active: false; // e.g., collection contains-book
+
+    // Detail live state
+    in property <string> title: "";
+    in property <string> raw-filename: "";
+    in property <string> file-path: "";
+    in property <string> source-url: "";
+    in property <int> last-read-page: 0;
+    in property <string> quick-url-input: "";
+
+    callback dismissed();
+    callback start-reading(int);
+    callback open-folder();
+    callback open-manual-editor();
+    callback open-source-url();
+    callback copy-text(string, string);
+    callback copy-all-info();
+    callback copy-tag-group(string);
+    callback tag-clicked(string, string, int);
+    callback set-cover-page(int);
+    callback copy-page-image(int);
+    callback save-page-image(int);
+    callback open-related-book(int);
+    callback read-related-book(int);
+    callback open-related-folder(int);
+    callback toggle-collection(int);
+    callback paste-into-url(bool);
+    callback clear-url-input();
+
+    width: 100%;
+    height: 100%;
+
+    TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.dismissed();
+            }
+        }
+    }
+
+    menu-box := Rectangle {
+        property <length> menu-w: 232px;
+        property <length> menu-h: Math.min(parent.height - 24px, menu-col.preferred-height);
+
+        x: Math.max(12px, Math.min(root.anchor-x, parent.width - self.menu-w - 12px));
+        y: Math.max(12px, Math.min(root.anchor-y, parent.height - self.menu-h - 12px));
+        width: self.menu-w;
+        height: self.menu-h;
+        background: Tokens.bg-surface;
+        border-radius: Tokens.radius-md;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        clip: true;
+
+        TouchArea {}
+
+        menu-col := VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+
+            // 1: Cover Image
+            if root.menu-kind == 1 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: root.last-read-page > 0
+                        ? ("繼續閱讀（第 " + (root.last-read-page + 1) + " 頁）")
+                        : "開始閱讀";
+                    clicked => { root.dismissed(); root.start-reading(root.last-read-page); }
+                }
+                if root.last-read-page > 0 : ContextMenuItem {
+                    label: "從第 1 頁重看";
+                    clicked => { root.dismissed(); root.start-reading(0); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "複製封面圖片";
+                    clicked => { root.dismissed(); root.copy-page-image(0); }
+                }
+                ContextMenuItem {
+                    label: "另存封面圖片...";
+                    clicked => { root.dismissed(); root.save-page-image(0); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "編輯資訊／標籤";
+                    clicked => { root.dismissed(); root.open-manual-editor(); }
+                }
+                ContextMenuItem {
+                    label: "開啟所在資料夾";
+                    clicked => { root.dismissed(); root.open-folder(); }
+                }
+            }
+
+            // 2: Title / Header Area
+            if root.menu-kind == 2 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "複製顯示名稱";
+                    clicked => { root.dismissed(); root.copy-text(root.title, "作品名稱"); }
+                }
+                if root.raw-filename != "" : ContextMenuItem {
+                    label: "複製原始檔名";
+                    clicked => { root.dismissed(); root.copy-text(root.raw-filename, "原始檔名"); }
+                }
+                if root.file-path != "" : ContextMenuItem {
+                    label: "複製檔案完整路徑";
+                    clicked => { root.dismissed(); root.copy-text(root.file-path, "檔案路徑"); }
+                }
+                if root.source-url != "" : ContextMenuItem {
+                    label: "複製來源網址";
+                    clicked => { root.dismissed(); root.copy-text(root.source-url, "來源網址"); }
+                }
+                if root.source-url != "" : ContextMenuItem {
+                    label: "在瀏覽器開啟來源網頁";
+                    clicked => { root.dismissed(); root.open-source-url(); }
+                }
+                ContextMenuItem {
+                    label: "複製作品全部資訊";
+                    clicked => { root.dismissed(); root.copy-all-info(); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "編輯資訊／標籤";
+                    clicked => { root.dismissed(); root.open-manual-editor(); }
+                }
+                ContextMenuItem {
+                    label: "開啟所在資料夾";
+                    clicked => { root.dismissed(); root.open-folder(); }
+                }
+            }
+
+            // 3: Tag Pill
+            if root.menu-kind == 3 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "篩選此標籤";
+                    clicked => { root.dismissed(); root.tag-clicked(root.target-namespace, root.target-value, 0); }
+                }
+                ContextMenuItem {
+                    label: "疊加此標籤（AND）";
+                    clicked => { root.dismissed(); root.tag-clicked(root.target-namespace, root.target-value, 1); }
+                }
+                ContextMenuItem {
+                    label: "排除此標籤（NOT）";
+                    clicked => { root.dismissed(); root.tag-clicked(root.target-namespace, root.target-value, 2); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "複製顯示名稱";
+                    clicked => { root.dismissed(); root.copy-text(root.target-label, "標籤"); }
+                }
+                if root.target-label != root.target-value : ContextMenuItem {
+                    label: "複製原始標籤名";
+                    clicked => { root.dismissed(); root.copy-text(root.target-value, "原始標籤名"); }
+                }
+                ContextMenuItem {
+                    label: "複製查詢語法";
+                    clicked => { root.dismissed(); root.copy-text(root.target-namespace + ":" + root.target-value, "標籤查詢語法"); }
+                }
+            }
+
+            // 4: Tag Group Header
+            if root.menu-kind == 4 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "複製此分類全部標籤";
+                    clicked => { root.dismissed(); root.copy-tag-group(root.target-label); }
+                }
+            }
+
+            // 5: Page Thumbnail
+            if root.menu-kind == 5 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "從第 " + (root.target-id + 1) + " 頁開始閱讀";
+                    clicked => { root.dismissed(); root.start-reading(root.target-id); }
+                }
+                ContextMenuItem {
+                    label: "設為作品封面";
+                    clicked => { root.dismissed(); root.set-cover-page(root.target-id); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "複製第 " + (root.target-id + 1) + " 頁圖片";
+                    clicked => { root.dismissed(); root.copy-page-image(root.target-id); }
+                }
+                ContextMenuItem {
+                    label: "另存第 " + (root.target-id + 1) + " 頁圖片...";
+                    clicked => { root.dismissed(); root.save-page-image(root.target-id); }
+                }
+            }
+
+            // 6: Related Book Card
+            if root.menu-kind == 6 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "查看作品詳情";
+                    clicked => { root.dismissed(); root.open-related-book(root.target-id); }
+                }
+                ContextMenuItem {
+                    label: "立即閱讀";
+                    clicked => { root.dismissed(); root.read-related-book(root.target-id); }
+                }
+                Rectangle { height: 1px; background: Tokens.border; }
+                ContextMenuItem {
+                    label: "複製名稱";
+                    clicked => { root.dismissed(); root.copy-text(root.target-label, "作品名稱"); }
+                }
+                ContextMenuItem {
+                    label: "開啟所在資料夾";
+                    clicked => { root.dismissed(); root.open-related-folder(root.target-id); }
+                }
+            }
+
+            // 7: Quick URL Input
+            if root.menu-kind == 7 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: "貼上並導入";
+                    clicked => { root.dismissed(); root.paste-into-url(true); }
+                }
+                ContextMenuItem {
+                    label: "貼上文字";
+                    clicked => { root.dismissed(); root.paste-into-url(false); }
+                }
+                if root.quick-url-input != "" : ContextMenuItem {
+                    label: "複製網址內容";
+                    clicked => { root.dismissed(); root.copy-text(root.quick-url-input, "輸入網址"); }
+                }
+                if root.quick-url-input != "" : ContextMenuItem {
+                    label: "清空輸入框";
+                    clicked => { root.dismissed(); root.clear-url-input(); }
+                }
+            }
+
+            // 8: Collection Pill
+            if root.menu-kind == 8 : VerticalLayout {
+                spacing: 2px;
+                ContextMenuItem {
+                    label: root.target-active ? "從此收藏夾移除" : "加入此收藏夾";
+                    clicked => { root.dismissed(); root.toggle-collection(root.target-id); }
+                }
+                ContextMenuItem {
+                    label: "複製收藏夾名稱";
+                    clicked => { root.dismissed(); root.copy-text(root.target-label, "收藏夾名稱"); }
+                }
+            }
+        }
+    }
+}

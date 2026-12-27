@@ -1,17 +1,22 @@
 //! Application controller bridging Slint UI callbacks with `doujinvault-core`
 //! and background `std::thread` workers (zero polling, zero `tokio`).
 
+mod batch_select;
 mod bindings;
+mod bookmarks;
 mod detail;
+mod duplicates;
 mod library;
 mod online_meta;
 mod reader;
+mod reader_extras;
 mod reader_nav;
 mod settings;
 mod tag_editor;
 mod tasks;
 
 use crate::MainWindow;
+use crate::folder_watcher::FolderWatcher;
 use crate::models::{
     BookGridRowModel, DetailThumbRowModel, StripPageModel, decoded_to_slint_image,
 };
@@ -31,11 +36,13 @@ use doujinvault_core::metadata::filename_parser::parse_doujin_filename;
 use doujinvault_core::metadata::language_tag_to_badge;
 use doujinvault_core::metadata::online_fetcher::{FetchedMetadata, OnlineFetchConfig};
 use doujinvault_core::model::{
-    AppSettings, LibraryScope, MetadataStatus, SortOrder, TagInput, TagNamespace, TaxonomyCategory,
-    TaxonomySort, TitleDisplayMode, ViewMode,
+    AppSettings, LibraryScope, MetadataStatus, ReadingDirection, SortDirection, SortOrder,
+    TagInput, TagNamespace, TaxonomyCategory, TaxonomySort, ViewMode, WindowGeometry,
 };
 use doujinvault_core::reader_nav::{ReaderNavigator, ScrollAnchor, ViewportMetrics};
-use slint::{ComponentHandle, ModelRc, Weak};
+use doujinvault_server::LanServerHandle;
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use slint::{ComponentHandle, ModelRc, PhysicalPosition, PhysicalSize, Weak};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -135,6 +142,16 @@ pub(super) struct ReaderSession {
     pub(super) page_count: usize,
     pub(super) current_page: usize,
     pub(super) view_mode: ViewMode,
+    pub(super) reading_direction: ReadingDirection,
+    pub(super) double_page_offset: u8,
+    pub(super) double_page_single_cover: bool,
+    pub(super) strip_width_px: u32,
+    pub(super) bookmarked_pages: HashSet<u32>,
+    pub(super) drawer_open: bool,
+    pub(super) slideshow_active: bool,
+    pub(super) end_of_book_armed_at: Option<Instant>,
+    pub(super) has_prev_book: bool,
+    pub(super) has_next_book: bool,
     pub(super) zoom: f32,
     pub(super) pan_x: f32,
     pub(super) viewport_w: f32,
@@ -167,12 +184,23 @@ impl ReaderSession {
             settings.reader_resize_filter,
             settings.reader_upscale_small_pages,
             settings.reader_sharpen,
-        );
+        )
+        .with_strip_width_px(settings.clamped_strip_width_px());
         Self {
             active_book_id: None,
             page_count: 1,
             current_page: 0,
             view_mode: settings.default_view_mode,
+            reading_direction: settings.reading_direction,
+            double_page_offset: 0,
+            double_page_single_cover: settings.double_page_single_cover,
+            strip_width_px: settings.clamped_strip_width_px(),
+            bookmarked_pages: HashSet::new(),
+            drawer_open: false,
+            slideshow_active: false,
+            end_of_book_armed_at: None,
+            has_prev_book: false,
+            has_next_book: false,
             zoom: 1.0,
             pan_x: 0.0,
             viewport_w: 1360.0,
@@ -215,6 +243,15 @@ pub struct AppController {
     pub(super) search_text: String,
     pub(super) scope: LibraryScope,
     pub(super) sort: SortOrder,
+    pub(super) sort_dir: SortDirection,
+    pub(super) autocomplete_tokens: Vec<String>,
+    pub(super) selection_mode: bool,
+    pub(super) selected_ids: HashSet<i64>,
+    pub(super) last_selected_book_id: Option<i64>,
+    pub(super) pending_drop_paths: Vec<PathBuf>,
+    pub(super) drop_debounce_timer: slint::Timer,
+    pub(super) folder_watcher: Option<FolderWatcher>,
+    pub(super) lan_server: Option<LanServerHandle>,
     pub(super) last_grid_width: i32,
     pub(super) is_scanning: bool,
     pub(super) scan_cancel: Option<Arc<AtomicBool>>,
@@ -262,6 +299,7 @@ pub struct AppController {
     pub(super) reader_rerender_timer: slint::Timer,
     pub(super) strip_scroll_timer: slint::Timer,
     pub(super) progress_save_timer: slint::Timer,
+    pub(super) slideshow_timer: slint::Timer,
     pub(super) idle_trim_timer: slint::Timer,
     pub(super) caches_trimmed_for_idle: bool,
 }
@@ -342,7 +380,7 @@ pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<(
 
     let initial_dpi = window.window().scale_factor();
     let grid_model = BookGridRowModel::new(Arc::clone(&thumb_cache), thumb_tx);
-    grid_model.set_prefer_jp_title(settings.title_display_mode == TitleDisplayMode::PreferJapanese);
+    grid_model.set_title_mode(settings.title_display_mode);
     grid_model.set_decode_width(compute_grid_thumb_decode_width(
         settings.card_density.target_card_width() as u32,
         initial_dpi,
@@ -368,6 +406,37 @@ pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<(
     window.set_sort_order(settings.default_sort_order.to_index());
 
     let initial_sort = settings.default_sort_order;
+    let initial_sort_dir = if settings.default_sort_asc {
+        SortDirection::Asc
+    } else {
+        initial_sort.default_direction()
+    };
+    window.set_sort_asc(initial_sort_dir.is_asc());
+
+    let sidebar_open = db
+        .load_kv_setting("sidebar_open")
+        .ok()
+        .flatten()
+        .is_none_or(|v| v != "0");
+    window.set_sidebar_open(sidebar_open);
+
+    // Restore persisted window geometry (#8) safely when running on a real desktop window.
+    if let Ok(Some(geom)) = db.load_window_geometry() {
+        if geom.maximized {
+            window.window().set_maximized(true);
+        } else {
+            window.window().set_size(PhysicalSize::new(
+                geom.width.clamp(960, 7680),
+                geom.height.clamp(620, 4320),
+            ));
+            if geom.x >= -100 && geom.y >= -40 && geom.x < 6000 && geom.y < 3600 {
+                window
+                    .window()
+                    .set_position(PhysicalPosition::new(geom.x, geom.y));
+            }
+        }
+    }
+
     let auto_scan = settings.auto_scan_on_startup;
     let controller = Rc::new(RefCell::new(AppController {
         win: window.as_weak(),
@@ -380,6 +449,15 @@ pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<(
         search_text: String::new(),
         scope: LibraryScope::All,
         sort: initial_sort,
+        sort_dir: initial_sort_dir,
+        autocomplete_tokens: Vec::new(),
+        selection_mode: false,
+        selected_ids: HashSet::new(),
+        last_selected_book_id: None,
+        pending_drop_paths: Vec::new(),
+        drop_debounce_timer: slint::Timer::default(),
+        folder_watcher: None,
+        lan_server: None,
         last_grid_width: 1120,
         is_scanning: false,
         scan_cancel: None,
@@ -419,6 +497,7 @@ pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<(
         reader_rerender_timer: slint::Timer::default(),
         strip_scroll_timer: slint::Timer::default(),
         progress_save_timer: slint::Timer::default(),
+        slideshow_timer: slint::Timer::default(),
         idle_trim_timer: slint::Timer::default(),
         caches_trimmed_for_idle: false,
     }));
@@ -428,11 +507,37 @@ pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<(
     });
 
     bindings::bind_callbacks(window);
+    if window.window().has_winit_window() {
+        window
+            .window()
+            .on_winit_window_event(|_win, event| match event {
+                winit::event::WindowEvent::DroppedFile(path) => {
+                    let dropped = path.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_user_controller(|ctrl| ctrl.queue_dropped_path(dropped));
+                    });
+                    EventResult::PreventDefault
+                }
+                winit::event::WindowEvent::MouseInput {
+                    state: winit::event::ElementState::Pressed,
+                    button: winit::event::MouseButton::Back,
+                    ..
+                } => {
+                    let _ = slint::invoke_from_event_loop(|| {
+                        with_user_controller(|ctrl| ctrl.handle_mouse_back_button());
+                    });
+                    EventResult::PreventDefault
+                }
+                _ => EventResult::Propagate,
+            });
+    }
     with_controller(|ctrl| {
         ctrl.apply_grid_layout(ctrl.last_grid_width);
         ctrl.refresh_sidebar();
         ctrl.refresh_library();
         ctrl.sync_settings_to_ui(false);
+        ctrl.sync_folder_watcher();
+        ctrl.sync_lan_server();
         ctrl.restore_last_batch_status();
         ctrl.touch_user_activity();
         if auto_scan
@@ -553,15 +658,42 @@ impl AppController {
     }
 
     /// Signal cooperative cancellation to all background tasks, flush reader progress,
-    /// and release archive handles before the window closes.
+    /// persist window geometry, and release archive handles before the window closes.
     pub(super) fn shutdown_gracefully(&mut self) {
         self.toast_timer.stop();
         self.search_debounce_timer.stop();
+        self.drop_debounce_timer.stop();
         self.startup_scan_timer.stop();
         self.reader_rerender_timer.stop();
         self.strip_scroll_timer.stop();
         self.progress_save_timer.stop();
+        self.stop_reader_slideshow();
         self.idle_trim_timer.stop();
+
+        if let Some(mut watcher) = self.folder_watcher.take() {
+            watcher.stop();
+        }
+        if let Some(mut server) = self.lan_server.take() {
+            server.stop();
+        }
+
+        if let Some(win) = self.win.upgrade() {
+            let w = win.window();
+            if !w.is_minimized() {
+                let pos = w.position();
+                let size = w.size();
+                if size.width >= 960 && size.height >= 620 {
+                    let geom = WindowGeometry {
+                        x: pos.x,
+                        y: pos.y,
+                        width: size.width,
+                        height: size.height,
+                        maximized: w.is_maximized(),
+                    };
+                    let _ = self.db.save_window_geometry(&geom);
+                }
+            }
+        }
 
         if let Some(cancel) = &self.scan_cancel {
             cancel.store(true, Ordering::Release);

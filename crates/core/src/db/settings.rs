@@ -5,7 +5,7 @@ use crate::error::DbError;
 use crate::model::{
     AppSettings, BatchIntervalPreset, CardDensity, CoverFit, CustomMetadataSource, EdgeSensitivity,
     ProxyMode, ReaderResizeFilter, ReaderSharpenLevel, ReadingDirection, RendererBackend,
-    SortOrder, ThumbQualityPreset, TitleDisplayMode, ViewMode,
+    SortOrder, ThumbQualityPreset, TitleDisplayMode, ViewMode, WindowGeometry,
 };
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
@@ -154,6 +154,46 @@ impl Database {
         }
         Ok(map)
     }
+
+    pub fn load_window_geometry(&self) -> Result<Option<WindowGeometry>, DbError> {
+        let Some(raw) = self.load_kv_setting("window_geometry")? else {
+            return Ok(None);
+        };
+        let parts: Vec<&str> = raw.split(',').collect();
+        if parts.len() != 5 {
+            return Ok(None);
+        }
+        let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+            parts[0].parse::<i32>(),
+            parts[1].parse::<i32>(),
+            parts[2].parse::<u32>(),
+            parts[3].parse::<u32>(),
+        ) else {
+            return Ok(None);
+        };
+        if w < 640 || h < 480 {
+            return Ok(None);
+        }
+        Ok(Some(WindowGeometry {
+            x,
+            y,
+            width: w,
+            height: h,
+            maximized: parts[4] == "1",
+        }))
+    }
+
+    pub fn save_window_geometry(&self, geom: &WindowGeometry) -> Result<(), DbError> {
+        let encoded = format!(
+            "{},{},{},{},{}",
+            geom.x,
+            geom.y,
+            geom.width.max(960),
+            geom.height.max(620),
+            i32::from(geom.maximized)
+        );
+        self.save_kv_setting("window_geometry", &encoded)
+    }
 }
 
 fn serialize_settings_pairs(settings: &AppSettings) -> Vec<(&'static str, String)> {
@@ -163,12 +203,17 @@ fn serialize_settings_pairs(settings: &AppSettings) -> Vec<(&'static str, String
             "auto_scan_on_startup",
             bool_str(settings.auto_scan_on_startup),
         ),
+        (
+            "watch_library_folders",
+            bool_str(settings.watch_library_folders),
+        ),
         ("card_density", settings.card_density.as_str().to_string()),
         ("cover_fit", settings.cover_fit.as_str().to_string()),
         (
             "default_sort_order",
             settings.default_sort_order.as_str().to_string(),
         ),
+        ("default_sort_asc", bool_str(settings.default_sort_asc)),
         (
             "title_display_mode",
             settings.title_display_mode.as_str().to_string(),
@@ -224,6 +269,25 @@ fn serialize_settings_pairs(settings: &AppSettings) -> Vec<(&'static str, String
             "preload_pages",
             settings.preload_pages.clamp(1, 4).to_string(),
         ),
+        (
+            "reader_show_corner_page",
+            bool_str(settings.reader_show_corner_page),
+        ),
+        (
+            "reader_strip_width_px",
+            settings.clamped_strip_width_px().to_string(),
+        ),
+        (
+            "reader_slideshow_secs",
+            settings.clamped_slideshow_secs().to_string(),
+        ),
+        ("lan_server_enabled", bool_str(settings.lan_server_enabled)),
+        ("lan_server_port", settings.clamped_lan_port().to_string()),
+        (
+            "lan_server_bind_lan",
+            bool_str(settings.lan_server_bind_lan),
+        ),
+        ("lan_server_token", settings.lan_server_token.clone()),
     ]
 }
 
@@ -235,9 +299,11 @@ fn apply_setting_kv(
 ) {
     match k {
         "auto_scan_on_startup" => settings.auto_scan_on_startup = parse_bool_setting(&v, false),
+        "watch_library_folders" => settings.watch_library_folders = parse_bool_setting(&v, false),
         "card_density" => settings.card_density = CardDensity::from_str_db(&v),
         "cover_fit" => settings.cover_fit = CoverFit::from_str_db(&v),
         "default_sort_order" => settings.default_sort_order = SortOrder::from_str_db(&v),
+        "default_sort_asc" => settings.default_sort_asc = parse_bool_setting(&v, false),
         "title_display_mode" => settings.title_display_mode = TitleDisplayMode::from_str_db(&v),
         "thumb_quality" => settings.thumb_quality = ThumbQualityPreset::from_str_db(&v),
         "offline_db_path" => settings.offline_db_path = v,
@@ -276,6 +342,27 @@ fn apply_setting_kv(
         }
         "reader_sharpen" => settings.reader_sharpen = ReaderSharpenLevel::from_str_db(&v),
         "renderer_backend" => settings.renderer_backend = RendererBackend::from_str_db(&v),
+        "reader_show_corner_page" => {
+            settings.reader_show_corner_page = parse_bool_setting(&v, true);
+        }
+        "reader_strip_width_px" => {
+            if let Ok(px) = v.parse::<u32>() {
+                settings.reader_strip_width_px = px.clamp(600, 2400);
+            }
+        }
+        "reader_slideshow_secs" => {
+            if let Ok(secs) = v.parse::<u32>() {
+                settings.reader_slideshow_secs = secs.clamp(2, 60);
+            }
+        }
+        "lan_server_enabled" => settings.lan_server_enabled = parse_bool_setting(&v, false),
+        "lan_server_port" => {
+            if let Ok(p) = v.parse::<u16>() {
+                settings.lan_server_port = if p < 1024 { 8787 } else { p };
+            }
+        }
+        "lan_server_bind_lan" => settings.lan_server_bind_lan = parse_bool_setting(&v, false),
+        "lan_server_token" => settings.lan_server_token = v,
         _ => {}
     }
 }

@@ -1,0 +1,13 @@
+[package]
+name = "doujinvault-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+doujinvault-core = { path = "../core" }
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

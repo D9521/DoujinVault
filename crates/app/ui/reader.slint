@@ -1,9 +1,12 @@
-// View C: Native Distraction-Free Reader
-// Implements Fit-Width, Fit-Height, Double-Page RTL, Vertical Strip, wheel+edge-latch scrolling,
-// 2px edge glow, Ctrl+Wheel zoom, left-drag pan, 20% edge click flip, and centered floating HUDs.
+// View C: Native Distraction-Free Reader assembling Canvas, Top/Bottom HUDs,
+// End-of-Book Prompt, Corner Page Indicator, and Slide-Over Thumbnail/Bookmark Drawer.
 
-import { Tokens, StripPageItem } from "tokens.slint";
-import { ListView, Slider } from "std-widgets.slint";
+import { Tokens, StripPageItem, PageThumbRow, BookmarkItem } from "tokens.slint";
+import { ReaderHudTop } from "reader/hud_top.slint";
+import { ReaderHudBottom } from "reader/hud_bottom.slint";
+import { ReaderThumbDrawer } from "reader/thumb_drawer.slint";
+import { ReaderContextMenu } from "reader/context_menu.slint";
+import { ListView } from "std-widgets.slint";
 
 export component ReaderView inherits Rectangle {
     in property <string> book-title: "";
@@ -23,12 +26,34 @@ export component ReaderView inherits Rectangle {
     in property <float> double-secondary-height: 860.0;
     in property <int> edge-feedback: 0;
 
+    in property <int> rating: 0;
+    in property <bool> is-favorited: false;
+    in property <bool> has-prev-book: false;
+    in property <bool> has-next-book: false;
+    in property <bool> is-rtl: true;
+    in property <int> double-offset: 0;
+    in property <bool> single-cover: true;
+    in property <int> strip-width-px: 1100;
+    in property <bool> show-corner-page: true;
+    in property <bool> current-page-bookmarked: false;
+    in property <bool> slideshow-active: false;
+    in property <int> slideshow-secs: 5;
+    in-out property <bool> show-drawer: false;
+    in property <string> end-of-book-prompt: "";
+
     in property <image> primary-image;
     in property <image> secondary-image;
     in property <bool> show-secondary-image: false;
     in property <[StripPageItem]> strip-pages;
+    in property <[PageThumbRow]> drawer-thumb-rows;
+    in property <[BookmarkItem]> bookmarks;
 
     property <bool> hud-visible: false;
+    property <bool> top-hud-hovered: false;
+    property <bool> bot-hud-hovered: false;
+    in-out property <bool> show-context-menu: false;
+    property <length> ctx-menu-x: 0px;
+    property <length> ctx-menu-y: 0px;
     property <length> drag-start-x: 0px;
     property <length> drag-start-y: 0px;
     property <bool> is-dragging: false;
@@ -48,7 +73,25 @@ export component ReaderView inherits Rectangle {
     callback cycle-view-mode();
     callback toggle-fullscreen();
     callback jump-to-page(int);
+    callback jump-page-text(string);
     callback strip-scrolled(float, float);
+    callback set-rating(int);
+    callback toggle-favorite();
+    callback navigate-prev-book();
+    callback navigate-next-book();
+    callback toggle-direction();
+    callback toggle-double-offset();
+    callback toggle-single-cover();
+    callback cycle-strip-width();
+    callback toggle-corner-page();
+    callback toggle-slideshow();
+    callback set-slideshow-secs(int);
+    callback save-current-page();
+    callback copy-current-page();
+    callback toggle-bookmark();
+    callback remove-bookmark(int);
+    callback toggle-drawer();
+    callback drawer-scrolled(float, float);
     callback exit-reader();
 
     background: Tokens.bg-reader;
@@ -63,9 +106,6 @@ export component ReaderView inherits Rectangle {
         if (root.visible) {
             root.viewport-resized(self.width / 1px, self.height / 1px);
         }
-    }
-    changed current-page => {
-        page-slider.value = root.current-page;
     }
 
     public function focus-reader() {
@@ -105,7 +145,16 @@ export component ReaderView inherits Rectangle {
         height: 100%;
 
         key-pressed(ev) => {
-            if (ev.text == Key.Escape) { root.exit-reader(); return accept; }
+            if (ev.text == Key.Escape) {
+                if (root.show-context-menu) {
+                    root.show-context-menu = false;
+                } else if (root.show-drawer) {
+                    root.toggle-drawer();
+                } else {
+                    root.exit-reader();
+                }
+                return accept;
+            }
             if (ev.text == Key.RightArrow || ev.text == "d" || ev.text == "D") { root.key-arrow-right(); return accept; }
             if (ev.text == Key.LeftArrow || ev.text == "a" || ev.text == "A") { root.key-arrow-left(); return accept; }
             if (ev.text == Key.DownArrow) { root.step-vertical-scroll(140px); return accept; }
@@ -122,13 +171,20 @@ export component ReaderView inherits Rectangle {
             if (ev.text == "w" || ev.text == "W") { root.set-view-mode(0); return accept; }
             if (ev.text == "h" || ev.text == "H") { root.set-view-mode(1); return accept; }
             if (ev.text == "m" || ev.text == "M") { root.cycle-view-mode(); return accept; }
+            if (ev.text == "b" || ev.text == "B") { root.toggle-bookmark(); return accept; }
+            if (ev.text == "p" || ev.text == "P") { root.toggle-slideshow(); return accept; }
+            if (ev.text == "t" || ev.text == "T") { root.toggle-drawer(); return accept; }
+            if (ev.text == "o" || ev.text == "O") { root.toggle-double-offset(); return accept; }
+            if (ev.text == "r" || ev.text == "R") { root.toggle-direction(); return accept; }
+            if (ev.text == "[" && root.has-prev-book) { root.navigate-prev-book(); return accept; }
+            if (ev.text == "]" && root.has-next-book) { root.navigate-next-book(); return accept; }
             if (ev.text == "+" || ev.text == "=") { root.zoom-step(0.15); return accept; }
             if (ev.text == "-") { root.zoom-step(-0.15); return accept; }
             if (ev.text == "0") { root.zoom-reset(); return accept; }
             return reject;
         }
 
-        // Mode 3: Vertical Strip Continuous Scrolling
+        // Mode 3: Vertical Strip Continuous Scrolling (configurable strip width + zoom #7)
         strip-list := ListView {
             visible: root.view-mode == 3;
             width: 100%;
@@ -137,24 +193,42 @@ export component ReaderView inherits Rectangle {
                 root.strip-scrolled(-self.content-y / 1px, self.content-height / 1px);
             }
             for sp in root.strip-pages : Rectangle {
+                property <float> effective-w-f: Math.min(
+                    Math.min(root.width / 1px, root.strip-width-px) * root.zoom-factor,
+                    (root.width / 1px) * 2.5
+                );
+                property <float> dpi-f: Math.max(root.dpi-scale, 0.5);
                 width: root.width;
                 height: Math.max(
                     400px,
-                    Math.round((Math.min(root.width, 1100px) / 1px) * sp.aspect-ratio * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px
+                    Math.round(self.effective-w-f * sp.aspect-ratio * self.dpi-f) / self.dpi-f * 1px
                 );
                 background: Tokens.bg-reader;
                 Image {
-                    width: Math.round((Math.min(root.width, 1100px) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
-                    height: Math.round((Math.min(root.width, 1100px) / 1px) * sp.aspect-ratio * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
-                    x: Math.round((((parent.width - self.width) / 2) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
-                    y: Math.round((((parent.height - self.height) / 2) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
+                    width: Math.round(parent.effective-w-f * parent.dpi-f) / parent.dpi-f * 1px;
+                    height: Math.round(parent.effective-w-f * sp.aspect-ratio * parent.dpi-f) / parent.dpi-f * 1px;
+                    x: Math.round((((parent.width - self.width) / 2) / 1px) * parent.dpi-f) / parent.dpi-f * 1px;
+                    y: Math.round((((parent.height - self.height) / 2) / 1px) * parent.dpi-f) / parent.dpi-f * 1px;
                     source: sp.img;
                     image-fit: contain;
+                }
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    scroll-event(_) => { return reject; }
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                            key-scope.focus();
+                            root.ctx-menu-x = self.absolute-position.x - root.absolute-position.x + self.mouse-x;
+                            root.ctx-menu-y = self.absolute-position.y - root.absolute-position.y + self.mouse-y;
+                            root.show-context-menu = true;
+                        }
+                    }
                 }
             }
         }
 
-        // Modes 0, 1, 2: Single Page & Double-Page RTL
+        // Modes 0, 1, 2: Single Page & Zoomable Double-Page (RTL or LTR #7)
         if root.view-mode != 3 : Rectangle {
             width: 100%;
             height: 100%;
@@ -171,27 +245,36 @@ export component ReaderView inherits Rectangle {
                 image-fit: contain;
             }
 
-            if root.show-secondary-image : HorizontalLayout {
-                width: parent.width;
-                height: parent.height;
-                alignment: center;
-                spacing: 4px;
-                VerticalLayout {
+            if root.show-secondary-image : Rectangle {
+                property <length> spread-w: (root.double-primary-width + root.double-secondary-width + 4.0) * 1px;
+                property <length> spread-h: Math.max(root.double-primary-height, root.double-secondary-height) * 1px;
+                width: self.spread-w;
+                height: self.spread-h;
+                x: Math.round((((parent.width - self.width) / 2) / 1px + root.pan-x) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px;
+                y: self.spread-h > parent.height
+                    ? (Math.round((-root.scroll-y) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px)
+                    : (Math.round((((parent.height - self.height) / 2) / 1px) * Math.max(root.dpi-scale, 0.5)) / Math.max(root.dpi-scale, 0.5) * 1px);
+
+                HorizontalLayout {
                     alignment: center;
-                    Image {
-                        width: root.double-secondary-width * 1px;
-                        height: root.double-secondary-height * 1px;
-                        source: root.secondary-image;
-                        image-fit: contain;
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: (root.is-rtl ? root.double-secondary-width : root.double-primary-width) * 1px;
+                            height: (root.is-rtl ? root.double-secondary-height : root.double-primary-height) * 1px;
+                            source: root.is-rtl ? root.secondary-image : root.primary-image;
+                            image-fit: contain;
+                        }
                     }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Image {
-                        width: root.double-primary-width * 1px;
-                        height: root.double-primary-height * 1px;
-                        source: root.primary-image;
-                        image-fit: contain;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: (root.is-rtl ? root.double-primary-width : root.double-secondary-width) * 1px;
+                            height: (root.is-rtl ? root.double-primary-height : root.double-secondary-height) * 1px;
+                            source: root.is-rtl ? root.primary-image : root.secondary-image;
+                            image-fit: contain;
+                        }
                     }
                 }
             }
@@ -211,9 +294,14 @@ export component ReaderView inherits Rectangle {
                 }
 
                 pointer-event(ev) => {
-                    root.hud-visible = self.mouse-y >= (root.height - 76px) || self.mouse-y <= 56px;
+                    root.hud-visible = self.mouse-y >= (root.height - 78px) || self.mouse-y <= 58px;
 
-                    if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                        key-scope.focus();
+                        root.ctx-menu-x = self.mouse-x;
+                        root.ctx-menu-y = self.mouse-y;
+                        root.show-context-menu = true;
+                    } else if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                         key-scope.focus();
                         root.is-dragging = true;
                         root.did-drag = false;
@@ -232,7 +320,7 @@ export component ReaderView inherits Rectangle {
                 }
 
                 moved => {
-                    root.hud-visible = self.mouse-y >= (root.height - 76px) || self.mouse-y <= 56px;
+                    root.hud-visible = self.mouse-y >= (root.height - 78px) || self.mouse-y <= 58px;
                     if (root.is-dragging) {
                         let dx = (self.mouse-x - root.drag-start-x) / 1px;
                         let dy = (self.mouse-y - root.drag-start-y) / 1px;
@@ -249,254 +337,220 @@ export component ReaderView inherits Rectangle {
     }
 
     // Top / Bottom 2px Edge Latch Glow
-    if root.edge-feedback == 2 : Rectangle {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: 2px;
-        background: #E04868CC;
-    }
-    if root.edge-feedback == 1 : Rectangle {
-        x: 0px;
-        y: parent.height - 2px;
-        width: parent.width;
-        height: 2px;
-        background: #E04868CC;
-    }
+    if root.edge-feedback == 2 : Rectangle { x: 0px; y: 0px; width: parent.width; height: 2px; background: #E04868CC; }
+    if root.edge-feedback == 1 : Rectangle { x: 0px; y: parent.height - 2px; width: parent.width; height: 2px; background: #E04868CC; }
 
     // Vertical-Strip Edge Hover Sensors
     if root.view-mode == 3 : Rectangle {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: 36px;
-        background: transparent;
-        strip-top-ta := TouchArea {
-            width: 100%;
-            height: 100%;
-            changed has-hover => { if (self.has-hover) { root.hud-visible = true; } }
-        }
+        x: 0px; y: 0px; width: parent.width; height: 36px; background: transparent;
+        TouchArea { width: 100%; height: 100%; changed has-hover => { if (self.has-hover) { root.hud-visible = true; } } }
     }
     if root.view-mode == 3 : Rectangle {
-        x: 0px;
-        y: parent.height - 36px;
-        width: parent.width;
-        height: 36px;
-        background: transparent;
-        strip-bot-ta := TouchArea {
-            width: 100%;
-            height: 100%;
-            changed has-hover => { if (self.has-hover) { root.hud-visible = true; } }
+        x: 0px; y: parent.height - 36px; width: parent.width; height: 36px; background: transparent;
+        TouchArea { width: 100%; height: 100%; changed has-hover => { if (self.has-hover) { root.hud-visible = true; } } }
+    }
+
+    // Minimal Corner Page Indicator (#11, shown when HUD is hidden)
+    if root.show-corner-page && !(root.hud-visible || root.top-hud-hovered || root.bot-hud-hovered) : Rectangle {
+        x: parent.width - self.width - 14px;
+        y: parent.height - 34px;
+        height: 24px;
+        border-radius: 12px;
+        background: #0A0A0CB8;
+        border-width: 1px;
+        border-color: #30303B90;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: (root.current-page-bookmarked ? "★ " : "") + (root.current-page + 1) + " / " + root.total-pages;
+                color: root.current-page-bookmarked ? Tokens.star-gold : Tokens.text-secondary;
+                font-family: Tokens.font-family;
+                font-size: 11.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.hud-visible = true; }
         }
     }
 
-    // Auto-Hiding Top Floating Title & Shortcut HUD (50px, symmetric 10px top/bottom + 16px left/right)
-    Rectangle {
-        visible: root.hud-visible || top-hud-ta.has-hover || hud-ta.has-hover;
-        x: 24px;
-        y: 12px;
-        width: parent.width - 48px;
-        height: 50px;
+    // End-of-Book Next-Book Floating Prompt (#6)
+    if root.end-of-book-prompt != "" : Rectangle {
+        width: Math.min(480px, parent.width - 48px);
+        height: 44px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 122px;
         border-radius: Tokens.radius-md;
-        background: #141419EE;
+        background: #1B1B24F2;
         border-width: 1px;
-        border-color: Tokens.border;
-
-        top-hud-ta := TouchArea {
-            width: 100%;
-            height: 100%;
-            changed has-hover => {
-                if (!self.has-hover && root.view-mode == 3 && !hud-ta.has-hover) {
-                    root.hud-visible = false;
-                }
-            }
-        }
-
+        border-color: Tokens.accent;
         VerticalLayout {
             padding-left: 16px;
             padding-right: 16px;
             alignment: center;
             HorizontalLayout {
-                height: 30px;
-                spacing: 12px;
-
+                height: 28px;
+                spacing: 10px;
                 Text {
-                    text: root.book-title != "" ? root.book-title : "閱讀器";
+                    text: root.end-of-book-prompt;
                     color: Tokens.text-primary;
                     font-family: Tokens.font-family;
-                    font-size: Tokens.font-md;
-                    font-weight: 700;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
                     vertical-alignment: center;
-                    overflow: elide;
                     horizontal-stretch: 1;
+                    overflow: elide;
                 }
-
-                if root.width >= 1100px : Text {
-                    text: "←/→ 翻頁 ｜ 滾輪捲動 ｜ Ctrl+滾輪縮放 ｜ M 切換模式 ｜ F 全螢幕 ｜ Esc 返回";
-                    color: Tokens.text-muted;
-                    font-family: Tokens.font-family;
-                    font-size: Tokens.font-xs;
-                    vertical-alignment: center;
-                }
-
-                Rectangle {
-                    width: 76px;
-                    height: 30px;
+                if root.has-next-book : Rectangle {
+                    width: 82px;
+                    height: 26px;
                     border-radius: Tokens.radius-sm;
-                    background: fs-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                    border-width: 1px;
-                    border-color: Tokens.border;
+                    background: eob-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
                     Text {
-                        text: "全螢幕 F";
-                        color: Tokens.text-primary;
+                        text: "看下一本 ›";
+                        color: #FFFFFF;
                         font-family: Tokens.font-family;
                         font-size: Tokens.font-xs;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    fs-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-fullscreen(); }
-                    }
-                }
-            }
-        }
-    }
-
-    // Auto-Hiding Bottom Floating Progress & Zoom HUD (54px, symmetric 11px top/bottom + 16px left/right)
-    Rectangle {
-        visible: root.hud-visible || top-hud-ta.has-hover || hud-ta.has-hover;
-        x: 24px;
-        y: parent.height - 66px;
-        width: parent.width - 48px;
-        height: 54px;
-        border-radius: Tokens.radius-md;
-        background: #141419EE;
-        border-width: 1px;
-        border-color: Tokens.border;
-
-        hud-ta := TouchArea {
-            width: 100%;
-            height: 100%;
-            changed has-hover => {
-                if (!self.has-hover && root.view-mode == 3 && !top-hud-ta.has-hover) {
-                    root.hud-visible = false;
-                }
-            }
-        }
-
-        VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            alignment: center;
-            HorizontalLayout {
-                height: 32px;
-                spacing: 10px;
-
-                Rectangle {
-                    width: 78px;
-                    height: 32px;
-                    border-radius: Tokens.radius-sm;
-                    background: exit-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                    Text {
-                        text: "返回 Esc";
-                        color: Tokens.text-primary;
-                        font-family: Tokens.font-family;
-                        font-size: Tokens.font-sm;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    exit-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.exit-reader(); }
-                    }
-                }
-
-                Text {
-                    text: (root.current-page + 1) + " / " + root.total-pages;
-                    color: Tokens.text-primary;
-                    font-family: Tokens.font-family;
-                    font-size: Tokens.font-md;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-
-                page-slider := Slider {
-                    horizontal-stretch: 1;
-                    minimum: 0;
-                    maximum: Math.max(1, root.total-pages - 1);
-                    value: root.current-page;
-                    changed(val) => {
-                        let target = Math.round(val);
-                        if (target != root.current-page) {
-                            root.jump-to-page(target);
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    height: 32px;
-                    spacing: 4px;
-                    Rectangle {
-                        width: 28px;
-                        height: 32px;
-                        border-radius: Tokens.radius-sm;
-                        background: zo-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                        Text { text: "-"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                        zo-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(-0.15); } }
-                    }
-                    Rectangle {
-                        width: 54px;
-                        height: 32px;
-                        border-radius: Tokens.radius-sm;
-                        background: zr-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                        Text { text: Math.round(root.zoom-factor * 100) + "%"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: Tokens.font-xs; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                        zr-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-reset(); } }
-                    }
-                    Rectangle {
-                        width: 28px;
-                        height: 32px;
-                        border-radius: Tokens.radius-sm;
-                        background: zi-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                        Text { text: "+"; color: Tokens.text-primary; font-family: Tokens.font-family; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                        zi-ta := TouchArea { mouse-cursor: pointer; clicked => { root.zoom-step(0.15); } }
-                    }
-                }
-
-                Text {
-                    text: root.format-badge;
-                    color: Tokens.text-muted;
-                    font-family: Tokens.font-family;
-                    font-size: Tokens.font-xs;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-
-                Rectangle {
-                    width: 90px;
-                    height: 32px;
-                    border-radius: Tokens.radius-sm;
-                    background: mode-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                    Text {
-                        text: root.view-mode == 0 ? "適應寬度"
-                            : root.view-mode == 1 ? "適應高度"
-                            : root.view-mode == 2 ? "日漫雙頁"
-                            : "縱向條漫";
-                        color: Tokens.accent;
-                        font-family: Tokens.font-family;
-                        font-size: Tokens.font-sm;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
-                    mode-ta := TouchArea {
+                    eob-ta := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.cycle-view-mode(); }
+                        clicked => { root.navigate-next-book(); }
                     }
                 }
             }
         }
+    }
+
+    // Floating Top HUD
+    ReaderHudTop {
+        visible: root.hud-visible || root.top-hud-hovered || root.bot-hud-hovered;
+        x: 20px;
+        y: 12px;
+        width: parent.width - 40px;
+        book-title: root.book-title;
+        rating: root.rating;
+        is-favorited: root.is-favorited;
+        has-prev-book: root.has-prev-book;
+        has-next-book: root.has-next-book;
+        show-corner-page: root.show-corner-page;
+        slideshow-active: root.slideshow-active;
+        slideshow-secs: root.slideshow-secs;
+
+        hover-changed(h) => {
+            root.top-hud-hovered = h;
+            if (!h && root.view-mode == 3 && !root.bot-hud-hovered) {
+                root.hud-visible = false;
+            }
+        }
+        set-rating(r) => { root.set-rating(r); }
+        toggle-favorite => { root.toggle-favorite(); }
+        navigate-prev-book => { root.navigate-prev-book(); }
+        navigate-next-book => { root.navigate-next-book(); }
+        toggle-slideshow => { root.toggle-slideshow(); }
+        toggle-corner-page => { root.toggle-corner-page(); }
+        toggle-fullscreen => { root.toggle-fullscreen(); }
+    }
+
+    // Floating Bottom HUD
+    ReaderHudBottom {
+        visible: root.hud-visible || root.top-hud-hovered || root.bot-hud-hovered;
+        x: 20px;
+        y: parent.height - 68px;
+        width: parent.width - 40px;
+        current-page: root.current-page;
+        total-pages: root.total-pages;
+        view-mode: root.view-mode;
+        zoom-factor: root.zoom-factor;
+        is-rtl: root.is-rtl;
+        double-offset: root.double-offset;
+        single-cover: root.single-cover;
+        strip-width-px: root.strip-width-px;
+        current-page-bookmarked: root.current-page-bookmarked;
+        show-drawer: root.show-drawer;
+
+        hover-changed(h) => {
+            root.bot-hud-hovered = h;
+            if (!h && root.view-mode == 3 && !root.top-hud-hovered) {
+                root.hud-visible = false;
+            }
+        }
+        exit-reader => { root.exit-reader(); }
+        jump-to-page(p) => { root.jump-to-page(p); }
+        jump-page-text(t) => { root.jump-page-text(t); }
+        toggle-bookmark => { root.toggle-bookmark(); }
+        toggle-drawer => { root.toggle-drawer(); }
+        zoom-step(d) => { root.zoom-step(d); }
+        zoom-reset => { root.zoom-reset(); }
+        toggle-direction => { root.toggle-direction(); }
+        toggle-double-offset => { root.toggle-double-offset(); }
+        toggle-single-cover => { root.toggle-single-cover(); }
+        cycle-strip-width => { root.cycle-strip-width(); }
+        cycle-view-mode => { root.cycle-view-mode(); }
+    }
+
+    // Active Slideshow Subtle Corner Badge (#16, shown when HUD is hidden)
+    if root.slideshow-active && !(root.hud-visible || root.top-hud-hovered || root.bot-hud-hovered) : Rectangle {
+        x: 14px;
+        y: parent.height - 34px;
+        height: 24px;
+        border-radius: 12px;
+        background: #E04868D8;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: "▶ 自動翻頁 " + root.slideshow-secs + "s（點此暫停）";
+                color: #FFFFFF;
+                font-family: Tokens.font-family;
+                font-size: 11px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle-slideshow(); }
+        }
+    }
+
+    // Slide-Over Thumbnail & Bookmark Drawer (#11)
+    if root.show-drawer : ReaderThumbDrawer {
+        x: parent.width - self.width;
+        y: 0px;
+        height: parent.height;
+        current-page: root.current-page;
+        thumb-rows: root.drawer-thumb-rows;
+        bookmarks: root.bookmarks;
+
+        close-drawer => { root.toggle-drawer(); }
+        jump-to-page(p) => { root.jump-to-page(p); }
+        toggle-current-bookmark => { root.toggle-bookmark(); }
+        remove-bookmark(p) => { root.remove-bookmark(p); }
+        drawer-scrolled(sy, vh) => { root.drawer-scrolled(sy, vh); }
+    }
+
+    // Right-Click Context Menu (#16)
+    if root.show-context-menu : ReaderContextMenu {
+        anchor-x: root.ctx-menu-x;
+        anchor-y: root.ctx-menu-y;
+        slideshow-active: root.slideshow-active;
+        slideshow-secs: root.slideshow-secs;
+        current-page-bookmarked: root.current-page-bookmarked;
+
+        close => { root.show-context-menu = false; }
+        toggle-slideshow => { root.toggle-slideshow(); }
+        set-slideshow-secs(s) => { root.set-slideshow-secs(s); }
+        save-current-page => { root.save-current-page(); }
+        copy-current-page => { root.copy-current-page(); }
+        toggle-bookmark => { root.toggle-bookmark(); }
+        toggle-drawer => { root.toggle-drawer(); }
+        cycle-view-mode => { root.cycle-view-mode(); }
+        toggle-fullscreen => { root.toggle-fullscreen(); }
     }
 }

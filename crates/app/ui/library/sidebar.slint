@@ -1,6 +1,6 @@
 // Left sidebar for View A: scopes, collections CRUD, and namespace quick-filters.
 
-import { Tokens, CollectionItem, TagChipData } from "../tokens.slint";
+import { Tokens, CollectionItem, SmartCollectionItem, TagChipData } from "../tokens.slint";
 import { FolderIcon, CloseIcon } from "../icons.slint";
 import { ScrollView } from "std-widgets.slint";
 
@@ -10,6 +10,8 @@ component SidebarRow inherits Rectangle {
     in property <bool> active: false;
     in property <color> badge-color: Tokens.text-muted;
     callback clicked();
+    callback pointer-clicked(int); // 0=left, 1=shift+left, 2=right
+    callback context-menu-requested(length, length);
 
     height: 36px;
     border-radius: Tokens.radius-sm;
@@ -41,7 +43,19 @@ component SidebarRow inherits Rectangle {
 
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up) {
+                if (ev.button == PointerEventButton.right) {
+                    root.context-menu-requested(
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
+                } else if (ev.button == PointerEventButton.left) {
+                    root.clicked();
+                    root.pointer-clicked(ev.modifiers.shift ? 1 : 0);
+                }
+            }
+        }
     }
 }
 
@@ -53,6 +67,8 @@ export component LibrarySidebar inherits Rectangle {
     in property <int> unmatched-books: 0;
     in property <int> not-found-books: 0;
     in property <[CollectionItem]> collections;
+    in property <[SmartCollectionItem]> smart-collections;
+    in property <string> active-search-text: "";
     in property <[TagChipData]> popular-languages;
     in property <[TagChipData]> popular-parodies;
     in property <[TagChipData]> popular-artists;
@@ -62,12 +78,21 @@ export component LibrarySidebar inherits Rectangle {
     in-out property <int> renaming-collection-id: -1;
     in-out property <string> rename-collection-text: "";
     in-out property <int> deleting-collection-id: -1;
+    in-out property <int> renaming-smart-id: -1;
+    in-out property <string> rename-smart-text: "";
+    in-out property <int> deleting-smart-id: -1;
 
     callback set-scope(int, int);
     callback create-collection(string);
     callback rename-collection(int, string);
     callback delete-collection(int);
-    callback quick-tag-clicked(string, string);
+    callback apply-smart-collection(string);
+    callback rename-smart-collection(int, string);
+    callback delete-smart-collection(int);
+    callback quick-tag-clicked(string, string, int);
+    callback collection-context-menu(int, string, length, length);
+    callback smart-collection-context-menu(int, string, string, length, length);
+    callback tag-context-menu(string, string, string, length, length);
 
     width: 224px;
     background: Tokens.bg-sidebar;
@@ -186,9 +211,20 @@ export component LibrarySidebar inherits Rectangle {
 
                     col-ta := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => {
-                            root.deleting-collection-id = -1;
-                            root.set-scope(3, col.id);
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.up) {
+                                if (ev.button == PointerEventButton.right) {
+                                    root.collection-context-menu(
+                                        col.id,
+                                        col.name,
+                                        self.absolute-position.x + self.mouse-x,
+                                        self.absolute-position.y + self.mouse-y
+                                    );
+                                } else if (ev.button == PointerEventButton.left) {
+                                    root.deleting-collection-id = -1;
+                                    root.set-scope(3, col.id);
+                                }
+                            }
                         }
                     }
 
@@ -342,6 +378,194 @@ export component LibrarySidebar inherits Rectangle {
                 }
             }
 
+            // Smart Collections (#17)
+            if root.smart-collections.length > 0 : VerticalLayout {
+                spacing: 4px;
+                Rectangle { height: 8px; }
+                Rectangle { height: 1px; background: Tokens.border; }
+                Rectangle { height: 6px; }
+                Text {
+                    text: "智慧收藏夾";
+                    color: Tokens.star-gold;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-xs;
+                    font-weight: 700;
+                }
+                for sc in root.smart-collections : VerticalLayout {
+                    spacing: 2px;
+                    Rectangle {
+                        height: 34px;
+                        border-radius: Tokens.radius-sm;
+                        background: (root.active-search-text != "" && root.active-search-text == sc.query-text)
+                            ? Tokens.accent-soft
+                            : (sc-ta.has-hover || sc-ren-ta.has-hover || sc-del-ta.has-hover ? Tokens.bg-hover : transparent);
+
+                        sc-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            pointer-event(ev) => {
+                                if (ev.kind == PointerEventKind.up) {
+                                    if (ev.button == PointerEventButton.right) {
+                                        root.smart-collection-context-menu(
+                                            sc.id,
+                                            sc.name,
+                                            sc.query-text,
+                                            self.absolute-position.x + self.mouse-x,
+                                            self.absolute-position.y + self.mouse-y
+                                        );
+                                    } else if (ev.button == PointerEventButton.left) {
+                                        root.deleting-smart-id = -1;
+                                        root.apply-smart-collection(sc.query-text);
+                                    }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 6px;
+                            alignment: center;
+                            HorizontalLayout {
+                                height: 22px;
+                                spacing: 6px;
+                                Text {
+                                    text: "★";
+                                    color: Tokens.star-gold;
+                                    font-family: Tokens.font-family;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: sc.name;
+                                    color: (root.active-search-text != "" && root.active-search-text == sc.query-text)
+                                        ? Tokens.accent : Tokens.text-primary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-sm;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                HorizontalLayout {
+                                    height: 22px;
+                                    spacing: 2px;
+                                    Rectangle {
+                                        width: 22px;
+                                        height: 22px;
+                                        border-radius: 3px;
+                                        background: sc-ren-ta.has-hover ? Tokens.bg-surface : transparent;
+                                        opacity: (sc-ta.has-hover || sc-ren-ta.has-hover || sc-del-ta.has-hover) ? 1.0 : 0.0;
+                                        Text {
+                                            text: "改";
+                                            color: Tokens.text-secondary;
+                                            font-family: Tokens.font-family;
+                                            font-size: 11px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        sc-ren-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.deleting-smart-id = -1;
+                                                root.renaming-smart-id = sc.id;
+                                                root.rename-smart-text = sc.name;
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 22px;
+                                        height: 22px;
+                                        border-radius: 3px;
+                                        background: sc-del-ta.has-hover ? #4A2028 : transparent;
+                                        opacity: (sc-ta.has-hover || sc-ren-ta.has-hover || sc-del-ta.has-hover) ? 1.0 : 0.0;
+                                        CloseIcon { x: 4px; y: 4px; icon-color: Tokens.accent; }
+                                        sc-del-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.renaming-smart-id = -1;
+                                                root.deleting-smart-id = (root.deleting-smart-id == sc.id) ? -1 : sc.id;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.deleting-smart-id == sc.id : Rectangle {
+                        height: 32px;
+                        background: #2E1B22;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: Tokens.accent;
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 6px;
+                            alignment: center;
+                            HorizontalLayout {
+                                height: 22px;
+                                spacing: 6px;
+                                Text {
+                                    text: "確定刪除？";
+                                    color: Tokens.text-primary;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-xs;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Rectangle {
+                                    width: 40px;
+                                    height: 22px;
+                                    border-radius: 3px;
+                                    background: sc-cf-ta.has-hover ? Tokens.accent-hover : Tokens.accent;
+                                    Text { text: "刪除"; color: #FFFFFF; font-family: Tokens.font-family; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                    sc-cf-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.deleting-smart-id = -1;
+                                            root.delete-smart-collection(sc.id);
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 38px;
+                                    height: 22px;
+                                    border-radius: 3px;
+                                    background: sc-cn-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                                    Text { text: "取消"; color: Tokens.text-secondary; font-family: Tokens.font-family; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                                    sc-cn-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.deleting-smart-id = -1; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.renaming-smart-id == sc.id : Rectangle {
+                        height: 32px;
+                        background: Tokens.bg-input;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: Tokens.accent;
+                        TextInput {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height;
+                            text <=> root.rename-smart-text;
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            vertical-alignment: center;
+                            accepted => {
+                                root.rename-smart-collection(sc.id, root.rename-smart-text);
+                                root.renaming-smart-id = -1;
+                            }
+                        }
+                    }
+                }
+            }
+
             if root.popular-languages.length > 0 : VerticalLayout {
                 spacing: 4px;
                 Rectangle { height: 8px; }
@@ -357,7 +581,8 @@ export component LibrarySidebar inherits Rectangle {
                 for tag in root.popular-languages : SidebarRow {
                     label: tag.label;
                     count: tag.count;
-                    clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                    pointer-clicked(m) => { root.quick-tag-clicked(tag.namespace, tag.name, m); }
+                    context-menu-requested(ax, ay) => { root.tag-context-menu(tag.namespace, tag.name, tag.label, ax, ay); }
                 }
             }
 
@@ -376,7 +601,8 @@ export component LibrarySidebar inherits Rectangle {
                 for tag in root.popular-parodies : SidebarRow {
                     label: tag.label;
                     count: tag.count;
-                    clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                    pointer-clicked(m) => { root.quick-tag-clicked(tag.namespace, tag.name, m); }
+                    context-menu-requested(ax, ay) => { root.tag-context-menu(tag.namespace, tag.name, tag.label, ax, ay); }
                 }
             }
 
@@ -395,7 +621,8 @@ export component LibrarySidebar inherits Rectangle {
                 for tag in root.popular-artists : SidebarRow {
                     label: tag.label;
                     count: tag.count;
-                    clicked => { root.quick-tag-clicked(tag.namespace, tag.name); }
+                    pointer-clicked(m) => { root.quick-tag-clicked(tag.namespace, tag.name, m); }
+                    context-menu-requested(ax, ay) => { root.tag-context-menu(tag.namespace, tag.name, tag.label, ax, ay); }
                 }
             }
         }
