@@ -12,6 +12,14 @@ export component SettingsTabLibrary inherits VerticalLayout {
     in-out property <bool> auto-scan-on-startup: false;
     in-out property <bool> watch-library-folders: false;
     in property <string> data-dir-path: "";
+    in property <string> data-dir-source-text: "";
+    in property <bool> data-dir-can-change: true;
+    in property <bool> data-dir-has-custom: false;
+    in property <bool> data-dir-show-confirm: false;
+    in property <string> data-dir-pending-target: "";
+    in property <bool> data-dir-target-has-db: false;
+    in property <bool> data-dir-is-migrating: false;
+    in property <string> data-dir-status-text: "";
     in property <bool> has-batch-log: false;
 
     callback add-library-root();
@@ -21,6 +29,10 @@ export component SettingsTabLibrary inherits VerticalLayout {
     callback confirm-zip-rename();
     callback cancel-zip-rename();
     callback open-duplicates-dialog();
+    callback choose-data-dir();
+    callback reset-data-dir();
+    callback confirm-data-dir-change(bool);
+    callback cancel-data-dir-change();
     callback open-data-dir();
     callback open-batch-log();
 
@@ -200,6 +212,21 @@ export component SettingsTabLibrary inherits VerticalLayout {
                 vertical-alignment: center;
             }
         }
+        if root.data-dir-source-text != "" : Text {
+            text: root.data-dir-source-text;
+            color: Tokens.text-muted;
+            font-family: Tokens.font-family;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if root.data-dir-status-text != "" : Text {
+            text: root.data-dir-status-text;
+            color: Tokens.accent;
+            font-family: Tokens.font-family;
+            font-size: 12.5px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
         HorizontalLayout {
             height: 36px;
             padding-top: 1px;
@@ -207,14 +234,78 @@ export component SettingsTabLibrary inherits VerticalLayout {
             spacing: 10px;
             alignment: start;
             OptionPill {
+                label: "選擇資料目錄...";
+                active: root.data-dir-can-change;
+                clicked => { root.choose-data-dir(); }
+            }
+            if root.data-dir-has-custom && root.data-dir-can-change : OptionPill {
+                label: "恢復預設";
+                active: false;
+                clicked => { root.reset-data-dir(); }
+            }
+            OptionPill {
                 label: "開啟資料目錄";
                 active: false;
                 clicked => { root.open-data-dir(); }
             }
             OptionPill {
-                label: root.has-batch-log ? "開啟 batch_match.log" : "開啟 batch_match.log（尚無日誌）";
+                label: root.has-batch-log ? "開啟 batch_match.log" : "batch_match.log（無）";
                 active: false;
                 clicked => { root.open-batch-log(); }
+            }
+        }
+
+        if root.data-dir-show-confirm : Rectangle {
+            background: #241F2E;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: Tokens.accent;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 10px;
+                Text {
+                    text: root.data-dir-target-has-db
+                        ? "目標目錄已包含資料庫（doujinvault.sqlite），直接切換將保留並載入既有資料：\n" + root.data-dir-pending-target
+                        : "即將把資料目錄切換至：\n" + root.data-dir-pending-target;
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                if root.data-dir-is-migrating : Text {
+                    text: "正在安全複製資料庫與縮圖快取，請稍候（原目錄資料不會被刪除）...";
+                    color: Tokens.accent;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                if !root.data-dir-is-migrating : HorizontalLayout {
+                    height: 36px;
+                    padding-top: 1px;
+                    padding-bottom: 1px;
+                    spacing: 10px;
+                    alignment: start;
+                    if !root.data-dir-target-has-db : OptionPill {
+                        label: "複製現有資料並切換";
+                        active: true;
+                        clicked => { root.confirm-data-dir-change(true); }
+                    }
+                    OptionPill {
+                        label: root.data-dir-target-has-db ? "直接切換（保留目標資料）" : "僅切換（空目錄）";
+                        active: root.data-dir-target-has-db;
+                        clicked => { root.confirm-data-dir-change(false); }
+                    }
+                    OptionPill {
+                        label: "取消";
+                        active: false;
+                        clicked => { root.cancel-data-dir-change(); }
+                    }
+                }
             }
         }
     }

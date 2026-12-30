@@ -167,6 +167,14 @@ export component MainWindow inherits Window {
     in-out property <bool> settings-auto-scan-on-startup: false;
     in-out property <bool> settings-watch-library-folders: false;
     in property <string> settings-data-dir-path: "";
+    in property <string> settings-data-dir-source-text: "";
+    in property <bool> settings-data-dir-can-change: true;
+    in property <bool> settings-data-dir-has-custom: false;
+    in-out property <bool> settings-data-dir-show-confirm: false;
+    in property <string> settings-data-dir-pending-target: "";
+    in property <bool> settings-data-dir-target-has-db: false;
+    in property <bool> settings-data-dir-is-migrating: false;
+    in property <string> settings-data-dir-status-text: "";
     in-out property <int> settings-card-density: 1;
     in-out property <int> settings-cover-fit: 0;
     in-out property <int> settings-default-sort-order: 0;
@@ -357,6 +365,10 @@ export component MainWindow inherits Window {
     callback settings-open-duplicates();
     callback duplicates-refresh();
     callback duplicates-remove-record(int);
+    callback settings-choose-data-dir();
+    callback settings-reset-data-dir();
+    callback settings-confirm-data-dir-change(bool);
+    callback settings-cancel-data-dir-change();
     callback settings-open-data-dir();
     callback settings-toggle-rebuild-thumbs();
     callback settings-cleanup-orphan-thumbs();
@@ -798,6 +810,14 @@ export component MainWindow inherits Window {
             auto-scan-on-startup <=> root.settings-auto-scan-on-startup;
             watch-library-folders <=> root.settings-watch-library-folders;
             data-dir-path: root.settings-data-dir-path;
+            data-dir-source-text: root.settings-data-dir-source-text;
+            data-dir-can-change: root.settings-data-dir-can-change;
+            data-dir-has-custom: root.settings-data-dir-has-custom;
+            data-dir-show-confirm: root.settings-data-dir-show-confirm;
+            data-dir-pending-target: root.settings-data-dir-pending-target;
+            data-dir-target-has-db: root.settings-data-dir-target-has-db;
+            data-dir-is-migrating: root.settings-data-dir-is-migrating;
+            data-dir-status-text: root.settings-data-dir-status-text;
             has-batch-log: root.has-batch-log;
             card-density <=> root.settings-card-density;
             cover-fit <=> root.settings-cover-fit;
@@ -861,6 +881,10 @@ export component MainWindow inherits Window {
             }
             cancel-zip-rename => { root.settings-show-zip-confirm = false; }
             open-duplicates-dialog => { root.settings-open-duplicates(); }
+            choose-data-dir => { root.settings-choose-data-dir(); }
+            reset-data-dir => { root.settings-reset-data-dir(); }
+            confirm-data-dir-change(copy) => { root.settings-confirm-data-dir-change(copy); }
+            cancel-data-dir-change => { root.settings-cancel-data-dir-change(); }
             open-data-dir => { root.settings-open-data-dir(); }
             open-batch-log => { root.open-batch-log(); }
             toggle-rebuild-thumbs => { root.settings-toggle-rebuild-thumbs(); }

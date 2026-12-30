@@ -638,6 +638,29 @@ fn bind_settings_callbacks(window: &MainWindow) {
             Err(e) => ctrl.show_toast(&format!("批量更名失敗：{e}")),
         });
     });
+    window.on_settings_choose_data_dir(|| {
+        let mut allowed = false;
+        with_user_controller(|ctrl| {
+            allowed = ctrl.can_choose_data_dir();
+        });
+        if !allowed {
+            return;
+        }
+        let Some(folder) = win_platform::pick_folder_dialog("選擇 DoujinVault 資料目錄")
+        else {
+            return;
+        };
+        with_user_controller(|ctrl| ctrl.stage_data_dir_change(folder));
+    });
+    window.on_settings_reset_data_dir(|| {
+        with_user_controller(|ctrl| ctrl.stage_reset_data_dir());
+    });
+    window.on_settings_confirm_data_dir_change(|copy_existing| {
+        with_user_controller(|ctrl| ctrl.confirm_data_dir_change(copy_existing));
+    });
+    window.on_settings_cancel_data_dir_change(|| {
+        with_user_controller(|ctrl| ctrl.cancel_data_dir_change());
+    });
     window.on_settings_open_data_dir(|| {
         with_user_controller(|ctrl| {
             if !win_platform::open_folder_in_explorer(&ctrl.data_dir) {

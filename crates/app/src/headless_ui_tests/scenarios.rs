@@ -48,6 +48,26 @@ pub(super) fn verify_settings_and_editor(
     out_dir: Option<&Path>,
 ) -> Vec<TagInput> {
     ui.set_show_settings(true);
+    ui.set_settings_active_tab(0);
+    ui.set_settings_data_dir_path(r"D:\DoujinVaultData".into());
+    ui.set_settings_data_dir_source_text(
+        "目前模式：使用者自訂目錄（自訂路徑儲存於系統使用者目錄，透過 Scoop 更新程式不會遺失資料）"
+            .into(),
+    );
+    ui.set_settings_data_dir_can_change(true);
+    ui.set_settings_data_dir_has_custom(true);
+    ui.set_settings_data_dir_show_confirm(true);
+    ui.set_settings_data_dir_pending_target(r"E:\VaultBackup".into());
+    ui.set_settings_data_dir_target_has_db(false);
+    ui.set_settings_data_dir_is_migrating(false);
+    let settings_tab0_min = render_window_frame(sw, 960, 620);
+    assert!(
+        settings_tab0_min
+            .iter()
+            .any(|p| p.r > 20 || p.g > 20 || p.b > 20)
+    );
+    ui.set_settings_data_dir_show_confirm(false);
+
     ui.set_settings_active_tab(2);
     ui.set_settings_reader_resize_filter(0);
     ui.set_settings_reader_upscale_small_pages(true);

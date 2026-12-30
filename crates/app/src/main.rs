@@ -115,12 +115,12 @@ fn main() -> anyhow::Result<()> {
         return cli_batch::run_headless_batch_match(limit, retry_not_found, out_path.as_deref());
     }
 
-    let data_dir = doujinvault_core::scanner::resolve_data_dir();
-    install_crash_log_hook(&data_dir);
-    configure_renderer_backend_env(&data_dir);
+    let resolved_data_dir = doujinvault_core::scanner::resolve_data_dir_info();
+    install_crash_log_hook(&resolved_data_dir.path);
+    configure_renderer_backend_env(&resolved_data_dir.path);
 
     let window = MainWindow::new()?;
-    controller::init_and_bind(&window, data_dir)?;
+    controller::init_and_bind(&window, resolved_data_dir)?;
     window.run()?;
     Ok(())
 }

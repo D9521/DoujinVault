@@ -60,6 +60,14 @@ export component SettingsOverlay inherits Rectangle {
     in-out property <bool> auto-scan-on-startup: false;
     in-out property <bool> watch-library-folders: false;
     in property <string> data-dir-path: "";
+    in property <string> data-dir-source-text: "";
+    in property <bool> data-dir-can-change: true;
+    in property <bool> data-dir-has-custom: false;
+    in property <bool> data-dir-show-confirm: false;
+    in property <string> data-dir-pending-target: "";
+    in property <bool> data-dir-target-has-db: false;
+    in property <bool> data-dir-is-migrating: false;
+    in property <string> data-dir-status-text: "";
     in property <bool> has-batch-log: false;
 
     // Tab 1
@@ -131,6 +139,10 @@ export component SettingsOverlay inherits Rectangle {
     callback confirm-zip-rename();
     callback cancel-zip-rename();
     callback open-duplicates-dialog();
+    callback choose-data-dir();
+    callback reset-data-dir();
+    callback confirm-data-dir-change(bool);
+    callback cancel-data-dir-change();
     callback open-data-dir();
     callback open-batch-log();
     callback toggle-rebuild-thumbs();
@@ -231,6 +243,14 @@ export component SettingsOverlay inherits Rectangle {
                             auto-scan-on-startup <=> root.auto-scan-on-startup;
                             watch-library-folders <=> root.watch-library-folders;
                             data-dir-path: root.data-dir-path;
+                            data-dir-source-text: root.data-dir-source-text;
+                            data-dir-can-change: root.data-dir-can-change;
+                            data-dir-has-custom: root.data-dir-has-custom;
+                            data-dir-show-confirm: root.data-dir-show-confirm;
+                            data-dir-pending-target: root.data-dir-pending-target;
+                            data-dir-target-has-db: root.data-dir-target-has-db;
+                            data-dir-is-migrating: root.data-dir-is-migrating;
+                            data-dir-status-text: root.data-dir-status-text;
                             has-batch-log: root.has-batch-log;
                             add-library-root => { root.add-library-root(); }
                             remove-library-root(id) => { root.remove-library-root(id); }
@@ -239,6 +259,10 @@ export component SettingsOverlay inherits Rectangle {
                             confirm-zip-rename => { root.confirm-zip-rename(); }
                             cancel-zip-rename => { root.cancel-zip-rename(); }
                             open-duplicates-dialog => { root.open-duplicates-dialog(); }
+                            choose-data-dir => { root.choose-data-dir(); }
+                            reset-data-dir => { root.reset-data-dir(); }
+                            confirm-data-dir-change(copy) => { root.confirm-data-dir-change(copy); }
+                            cancel-data-dir-change => { root.cancel-data-dir-change(); }
                             open-data-dir => { root.open-data-dir(); }
                             open-batch-log => { root.open-batch-log(); }
                         }

@@ -1,9 +1,17 @@
 //! Incremental library directory scanner, WebP thumbnail generator, and
 //! explicit opt-in `.zip` -> `.cbz` atomic batch renamer.
 
+mod data_dir;
 mod rename;
 mod thumbs;
 
+pub use data_dir::{
+    DATA_DIR_ENV_VAR, DataDirMigrationReport, DataDirSource, ResolvedDataDir,
+    clear_custom_data_dir_override, custom_data_dir_config_path, default_system_data_dir,
+    load_custom_data_dir_override, migrate_data_dir_contents, paths_refer_to_same_dir,
+    resolve_data_dir, resolve_data_dir_info, save_custom_data_dir_override,
+    validate_target_data_dir,
+};
 pub use rename::{RenameZipReport, batch_rename_zip_to_cbz};
 pub use thumbs::{
     CleanupThumbsReport, RebuildThumbsProgress, RebuildThumbsReport, ThumbCacheStats,
@@ -45,52 +53,6 @@ pub struct ScanReport {
     pub skipped_unchanged: usize,
     pub removed_missing: usize,
     pub warnings: Vec<String>,
-}
-
-/// Resolve persistent data directory across Windows, macOS, and Linux (`#18`):
-/// - Portable mode: `<exe_dir>/data` if `<exe_dir>/portable` or `<exe_dir>/data` exists
-/// - Windows: `%LOCALAPPDATA%\DoujinVault`
-/// - macOS: `~/Library/Application Support/DoujinVault`
-/// - Linux/Unix: `$XDG_DATA_HOME/DoujinVault` or `~/.local/share/DoujinVault`
-pub fn resolve_data_dir() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        let portable_marker = exe_dir.join("portable");
-        let portable_data = exe_dir.join("data");
-        if portable_marker.exists() || portable_data.is_dir() {
-            return portable_data;
-        }
-    }
-
-    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("DoujinVault");
-    }
-
-    #[cfg(target_os = "macos")]
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("DoujinVault");
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
-            && !xdg.is_empty()
-        {
-            return PathBuf::from(xdg).join("DoujinVault");
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("DoujinVault");
-        }
-    }
-
-    PathBuf::from("data")
 }
 
 /// Incrementally scan configured library root folders (`path + mtime + size` diffing)

@@ -55,7 +55,7 @@ impl AppController {
         }
         win.set_settings_auto_scan_on_startup(self.settings.auto_scan_on_startup);
         win.set_settings_watch_library_folders(self.settings.watch_library_folders);
-        win.set_settings_data_dir_path(self.data_dir.to_string_lossy().into_owned().into());
+        self.sync_data_dir_ui(&win);
         win.set_has_batch_log(self.batch_log_path().is_file());
 
         win.set_settings_card_density(self.settings.card_density.to_index());
@@ -441,6 +441,10 @@ impl AppController {
     }
 
     pub(super) fn request_close_settings(&mut self) {
+        if self.is_migrating_data_dir {
+            self.show_toast("資料目錄正在複製遷移中，請稍候完成再關閉設定");
+            return;
+        }
         let Some(win) = self.win.upgrade() else {
             return;
         };

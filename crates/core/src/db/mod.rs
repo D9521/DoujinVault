@@ -136,6 +136,44 @@ impl Database {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+
+    /// Create a transactionally consistent, standalone copy of this SQLite database
+    /// at `dest` using `VACUUM INTO` via a staging file. Refuses to overwrite an
+    /// existing file at `dest`.
+    pub fn backup_to_path(&self, dest: &Path) -> Result<(), crate::error::CoreError> {
+        if dest.exists() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("目標資料庫已存在：{}", dest.display()),
+            )
+            .into());
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp_name = format!(
+            "{}.migrating.tmp",
+            dest.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("doujinvault.sqlite")
+        );
+        let tmp_path = dest.with_file_name(tmp_name);
+        if tmp_path.exists() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+
+        let raw_tmp = tmp_path.to_string_lossy();
+        let clean_tmp = raw_tmp.strip_prefix(r"\\?\").unwrap_or(&raw_tmp);
+        if let Err(err) = self.conn.execute("VACUUM INTO ?1", params![clean_tmp]) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(DbError::from(err).into());
+        }
+        if let Err(err) = std::fs::rename(&tmp_path, dest) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn clamp_sql_limit(limit: usize) -> i64 {

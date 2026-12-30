@@ -4,6 +4,7 @@
 mod batch_select;
 mod bindings;
 mod bookmarks;
+mod data_dir;
 mod detail;
 mod duplicates;
 mod library;
@@ -40,6 +41,7 @@ use doujinvault_core::model::{
     TagInput, TagNamespace, TaxonomyCategory, TaxonomySort, ViewMode, WindowGeometry,
 };
 use doujinvault_core::reader_nav::{ReaderNavigator, ScrollAnchor, ViewportMetrics};
+use doujinvault_core::scanner::{DataDirSource, ResolvedDataDir};
 use doujinvault_server::LanServerHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, ModelRc, PhysicalPosition, PhysicalSize, Weak};
@@ -233,6 +235,10 @@ impl ReaderSession {
 pub struct AppController {
     pub(super) win: Weak<MainWindow>,
     pub(super) data_dir: PathBuf,
+    pub(super) data_dir_source: DataDirSource,
+    pending_data_dir_target: Option<data_dir::PendingDataDirChange>,
+    pub(super) is_migrating_data_dir: bool,
+    pub(super) data_dir_status_text: String,
     pub(super) db_path: PathBuf,
     pub(super) thumbs_dir: PathBuf,
     pub(super) db: Database,
@@ -326,7 +332,12 @@ fn build_strip_requester(
     }
 }
 
-pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<()> {
+pub fn init_and_bind(
+    window: &MainWindow,
+    resolved_data_dir: ResolvedDataDir,
+) -> anyhow::Result<()> {
+    let data_dir = resolved_data_dir.path;
+    let data_dir_source = resolved_data_dir.source;
     std::fs::create_dir_all(&data_dir)?;
     let db_path = data_dir.join("doujinvault.sqlite");
     let thumbs_dir = data_dir.join("thumbs");
@@ -441,6 +452,10 @@ pub fn init_and_bind(window: &MainWindow, data_dir: PathBuf) -> anyhow::Result<(
     let controller = Rc::new(RefCell::new(AppController {
         win: window.as_weak(),
         data_dir,
+        data_dir_source,
+        pending_data_dir_target: None,
+        is_migrating_data_dir: false,
+        data_dir_status_text: String::new(),
         db_path,
         thumbs_dir,
         db,
