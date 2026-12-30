@@ -1,12 +1,14 @@
-//! nhentai API v2 multi-pass search and gallery hydration.
+//! nhentai API v2 multi-pass search, page-range narrowing, perceptual cover verification,
+//! Hanzi title prioritization, and gallery hydration.
 
 use super::http::{build_agent, get_nhentai_v2_json, is_cancelled};
 use super::parsers::{parse_nhentai_gallery_json, parse_nhentai_search_page_json};
 use super::query::{
-    build_nhentai_structured_queries, build_smart_queries, extract_nhentai_id,
+    build_nhentai_structured_queries, build_pages_clause, build_smart_queries, extract_nhentai_id,
     percent_encode_query, sanitize_nhentai_text_query, split_and_clean_search_title,
 };
-use super::scoring::score_candidate_detailed;
+use super::scoring::{candidate_has_hanzi, score_candidate_detailed, sort_candidates_prefer_hanzi};
+use super::visual::{CoverFingerprint, verify_candidates_visually};
 use super::{ArtistAliasMap, FetchedMetadata, MatchContext, OnlineFetchConfig};
 use crate::error::MetadataError;
 use crate::metadata::filename_parser::normalize_title;
@@ -60,6 +62,33 @@ pub fn smart_search_nhentai_with_aliases(
     cancel: Option<&AtomicBool>,
     hydrate_limit: usize,
 ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+    smart_search_nhentai_with_cover(
+        title,
+        artists,
+        local_pages,
+        local_lang,
+        aliases,
+        None,
+        cfg,
+        cancel,
+        hydrate_limit,
+    )
+}
+
+/// Full-featured nhentai v2 smart search with optional perceptual cover verification ("以圖搜圖")
+/// and Hanzi title prioritization.
+#[allow(clippy::too_many_arguments)]
+pub fn smart_search_nhentai_with_cover(
+    title: &str,
+    artists: &[String],
+    local_pages: u32,
+    local_lang: &str,
+    aliases: Option<&ArtistAliasMap>,
+    local_cover: Option<&CoverFingerprint>,
+    cfg: &OnlineFetchConfig,
+    cancel: Option<&AtomicBool>,
+    hydrate_limit: usize,
+) -> Result<Vec<FetchedMetadata>, MetadataError> {
     let agent = build_agent(cfg)?;
     smart_search_nhentai_with_agent(
         &agent,
@@ -68,6 +97,7 @@ pub fn smart_search_nhentai_with_aliases(
         local_pages,
         local_lang,
         aliases,
+        local_cover,
         cfg,
         cancel,
         hydrate_limit,
@@ -82,6 +112,7 @@ pub(crate) fn smart_search_nhentai_with_agent(
     local_pages: u32,
     local_lang: &str,
     aliases: Option<&ArtistAliasMap>,
+    local_cover: Option<&CoverFingerprint>,
     cfg: &OnlineFetchConfig,
     cancel: Option<&AtomicBool>,
     hydrate_limit: usize,
@@ -108,7 +139,7 @@ pub(crate) fn smart_search_nhentai_with_agent(
     let phase1 = select_phase1_queries(title, queries);
     run_phase1_text_search(agent, &phase1, cfg, cancel, &score_ctx, &mut acc)?;
 
-    if !acc.has_confidence_at_least(70) {
+    if !acc.has_preferred_hit(74, local_lang) {
         run_phase2_structured_search(
             agent,
             &structured_queries,
@@ -119,8 +150,23 @@ pub(crate) fn smart_search_nhentai_with_agent(
         )?;
     }
 
-    acc.candidates
-        .sort_by_key(|a| std::cmp::Reverse(a.confidence));
+    // Perceptual visual cover verification: confirms matches when local title is translated,
+    // messy, or Romaji-mismatched (e.g. Chinese filename vs Japanese/Romaji nhentai title).
+    if let Some(fp) = local_cover
+        && !acc.has_preferred_hit(82, local_lang)
+        && !acc.candidates.is_empty()
+    {
+        verify_candidates_visually(
+            agent,
+            fp,
+            &mut acc.candidates,
+            local_pages,
+            local_lang,
+            cancel,
+        );
+    }
+
+    sort_candidates_prefer_hanzi(&mut acc.candidates, local_lang);
     acc.candidates.truncate(3);
 
     hydrate_top_candidates(
@@ -132,8 +178,7 @@ pub(crate) fn smart_search_nhentai_with_agent(
         hydrate_limit,
     )?;
 
-    acc.candidates
-        .sort_by_key(|a| std::cmp::Reverse(a.confidence));
+    sort_candidates_prefer_hanzi(&mut acc.candidates, local_lang);
     Ok(acc.candidates)
 }
 
@@ -154,23 +199,30 @@ impl CandidateAccumulator {
         }
     }
 
-    fn has_confidence_at_least(&self, min_conf: u8) -> bool {
-        self.candidates.iter().any(|c| c.confidence >= min_conf)
+    /// Returns true only when we already have a strong candidate that also carries a Hanzi
+    /// title (and matches the preferred language if local language is explicitly Chinese).
+    fn has_preferred_hit(&self, min_conf: u8, local_lang: &str) -> bool {
+        self.candidates.iter().any(|c| {
+            c.confidence >= min_conf
+                && candidate_has_hanzi(c)
+                && (local_lang != "中" || c.language_badge == "中")
+        })
     }
 }
 
 fn select_phase1_queries(title: &str, queries: Vec<String>) -> Vec<String> {
     let (core_title, _) = split_and_clean_search_title(title);
-    let mut phase1 = Vec::with_capacity(2);
+    let mut phase1 = Vec::with_capacity(3);
     if core_title.chars().count() >= 5 && queries.len() >= 2 {
         phase1.push(queries[1].clone());
-        if let Some(stem) = queries.get(2) {
-            phase1.push(stem.clone());
-        } else {
+        for extra in queries.iter().skip(2).take(2) {
+            phase1.push(extra.clone());
+        }
+        if phase1.len() < 2 {
             phase1.push(queries[0].clone());
         }
     } else {
-        phase1.extend(queries.into_iter().take(2));
+        phase1.extend(queries.into_iter().take(3));
     }
     phase1
 }
@@ -183,6 +235,9 @@ fn run_phase1_text_search(
     score_ctx: &MatchContext<'_>,
     acc: &mut CandidateAccumulator,
 ) -> Result<(), MetadataError> {
+    let pages_clause = build_pages_clause(score_ctx.local_pages);
+    let mut did_narrow_pages = false;
+
     for raw_q in phase1_queries {
         if is_cancelled(cancel) {
             return Err(MetadataError::Cancelled);
@@ -192,18 +247,41 @@ fn run_phase1_text_search(
             continue;
         }
         let encoded = percent_encode_query(&q);
-        let url = format!("https://nhentai.net/api/v2/search?query={encoded}");
-        let body = get_nhentai_v2_json(
-            agent,
-            &url,
-            cfg.nhentai_api_key.as_deref(),
-            cfg.interval_preset,
-            cancel,
-        )?;
-        let (batch, _) = parse_nhentai_search_page_json(&body, 25)?;
-        acc.merge_batch(batch, score_ctx);
-        if acc.has_confidence_at_least(75) {
+        let total = fetch_nh_search_page(agent, &encoded, 1, cfg, cancel, score_ctx, acc)?;
+        if acc.has_preferred_hit(78, score_ctx.local_lang) {
             break;
+        }
+
+        // When a broad series query returns >25 results (e.g. `彼女催眠` has 47 results across
+        // volumes 1..4 so volume 1 falls onto page 2), narrow immediately by page count + language!
+        if total > 25
+            && !did_narrow_pages
+            && let Some(ref p_clause) = pages_clause
+            && !is_cancelled(cancel)
+        {
+            did_narrow_pages = true;
+            let narrowed = if score_ctx.local_lang == "中" || total > 60 {
+                format!("{q} {p_clause} language:chinese")
+            } else {
+                format!("{q} {p_clause}")
+            };
+            if acc.sent_queries.insert(narrowed.to_ascii_lowercase()) {
+                let enc_narrow = percent_encode_query(&narrowed);
+                let _ = fetch_nh_search_page(agent, &enc_narrow, 1, cfg, cancel, score_ctx, acc)?;
+                if acc.has_preferred_hit(78, score_ctx.local_lang) {
+                    break;
+                }
+            }
+            if score_ctx.local_lang == "中" || total > 60 {
+                let narrowed_all = format!("{q} {p_clause}");
+                if acc.sent_queries.insert(narrowed_all.to_ascii_lowercase()) {
+                    let enc_all = percent_encode_query(&narrowed_all);
+                    let _ = fetch_nh_search_page(agent, &enc_all, 1, cfg, cancel, score_ctx, acc)?;
+                    if acc.has_preferred_hit(78, score_ctx.local_lang) {
+                        break;
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -226,12 +304,12 @@ fn run_phase2_structured_search(
         }
         let encoded = percent_encode_query(sq);
         let total = fetch_nh_search_page(agent, &encoded, 1, cfg, cancel, score_ctx, acc)?;
-        if acc.has_confidence_at_least(75) {
+        if acc.has_preferred_hit(78, score_ctx.local_lang) {
             break;
         }
         if (26..=100).contains(&total) && !is_cancelled(cancel) {
             fetch_optional_nh_page2(agent, &encoded, cfg, cancel, score_ctx, acc)?;
-            if acc.has_confidence_at_least(75) {
+            if acc.has_preferred_hit(78, score_ctx.local_lang) {
                 break;
             }
         }

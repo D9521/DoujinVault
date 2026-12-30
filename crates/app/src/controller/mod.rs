@@ -16,16 +16,17 @@ mod settings;
 mod tag_editor;
 mod tasks;
 
-use crate::MainWindow;
 use crate::folder_watcher::FolderWatcher;
 use crate::models::{
     BookGridRowModel, DetailThumbRowModel, StripPageModel, decoded_to_slint_image,
 };
+use crate::system_fonts::InstalledFontFamily;
 use crate::win_platform;
 use crate::workers::{
     DetailThumbEvent, DetailThumbRequest, ReaderCommand, spawn_detail_thumb_worker,
     spawn_reader_worker, spawn_thumb_worker,
 };
+use crate::{MainWindow, Tokens};
 use crossbeam_channel::Sender;
 use doujinvault_core::cache::{
     GenerationCounter, PageCache, ReaderRenderConfig, ThumbCache, compute_detail_page_thumb_width,
@@ -33,7 +34,9 @@ use doujinvault_core::cache::{
 };
 use doujinvault_core::db::Database;
 use doujinvault_core::metadata::eh_translation::load_eh_translation_file;
-use doujinvault_core::metadata::filename_parser::parse_doujin_filename;
+use doujinvault_core::metadata::filename_parser::{
+    infer_artists_from_parent_dir, parse_doujin_filename,
+};
 use doujinvault_core::metadata::language_tag_to_badge;
 use doujinvault_core::metadata::online_fetcher::{FetchedMetadata, OnlineFetchConfig};
 use doujinvault_core::model::{
@@ -131,6 +134,11 @@ pub(super) fn resolve_detail_search_inputs(
     for artist in parsed.artists.into_iter().chain(parsed.group) {
         if seen.insert(artist.to_ascii_lowercase()) {
             artists.push(artist);
+        }
+    }
+    for folder_artist in infer_artists_from_parent_dir(std::path::Path::new(&detail.file_path)) {
+        if seen.insert(folder_artist.to_ascii_lowercase()) {
+            artists.push(folder_artist);
         }
     }
     if lang_badge.is_empty() && !parsed.language_badge.is_empty() {
@@ -243,6 +251,7 @@ pub struct AppController {
     pub(super) thumbs_dir: PathBuf,
     pub(super) db: Database,
     pub(super) settings: AppSettings,
+    pub(super) installed_fonts: Vec<InstalledFontFamily>,
     pub(super) translation_dict: Option<Arc<HashMap<(TagNamespace, String), String>>>,
 
     // View A: Library
@@ -415,6 +424,11 @@ pub fn init_and_bind(
     window.set_library_card_density(settings.card_density.to_index());
     window.set_library_cover_fit(settings.cover_fit.to_index());
     window.set_sort_order(settings.default_sort_order.to_index());
+    {
+        let tokens = window.global::<Tokens>();
+        tokens.set_font_family(settings.ui_font_family.clone().into());
+        tokens.set_font_scale(settings.ui_font_scale.factor());
+    }
 
     let initial_sort = settings.default_sort_order;
     let initial_sort_dir = if settings.default_sort_asc {
@@ -460,6 +474,7 @@ pub fn init_and_bind(
         thumbs_dir,
         db,
         settings,
+        installed_fonts: Vec::new(),
         translation_dict,
         search_text: String::new(),
         scope: LibraryScope::All,
@@ -600,6 +615,7 @@ impl AppController {
             &self.settings.proxy_url,
             self.settings.batch_interval_preset,
         )
+        .with_saucenao_api_key(&self.settings.saucenao_api_key)
     }
 
     pub(super) fn window_scale_factor(&self) -> f32 {

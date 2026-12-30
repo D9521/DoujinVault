@@ -9,7 +9,7 @@ mod tokenizer;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use classifiers::is_noise_or_flag_bracket;
+pub(crate) use classifiers::{is_noise_or_flag_bracket, looks_like_date_token};
 pub(crate) use tokenizer::is_cjk;
 
 use crate::archive::EmbeddedMeta;
@@ -186,6 +186,105 @@ pub fn fuse_with_embedded_meta(
     parsed
 }
 
+/// Infer artist/circle names from the book's immediate parent folder when a library is
+/// organized by author folders (e.g. `H:\adult_manga\乱視と君と。 (santa)\book.cbz`).
+/// Skips generic library root folder names and date/noise strings.
+pub fn infer_artists_from_parent_dir(file_path: &std::path::Path) -> Vec<String> {
+    let Some(dir_name) = file_path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Vec::new();
+    };
+    let clean = dir_name
+        .trim_matches(|c| matches!(c, '[' | ']' | '［' | '］' | '【' | '】'))
+        .trim();
+    if clean.is_empty()
+        || clean.chars().count() < 2
+        || clean.chars().count() > 64
+        || is_generic_library_dir_name(clean)
+        || is_noise_or_flag_bracket(clean)
+        || looks_like_date_token(clean)
+        || looks_like_event(clean)
+    {
+        return Vec::new();
+    }
+    let (group, mut artists) = parse_circle_and_artists(clean);
+    if let Some(g) = group
+        && !artists.iter().any(|a| a.eq_ignore_ascii_case(&g))
+    {
+        artists.push(g);
+    }
+    artists.retain(|a| {
+        let t = a.trim();
+        t.chars().count() >= 2 && !looks_like_date_token(t) && !is_noise_or_flag_bracket(t)
+    });
+    artists
+}
+
+fn is_generic_library_dir_name(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "manga"
+            | "adult_manga"
+            | "adult manga"
+            | "h_manga"
+            | "hmanga"
+            | "doujin"
+            | "doujinshi"
+            | "comics"
+            | "comic"
+            | "books"
+            | "hentai"
+            | "cg"
+            | "cg集"
+            | "同人cg"
+            | "downloads"
+            | "download"
+            | "new"
+            | "temp"
+            | "tmp"
+            | "unsorted"
+            | "misc"
+            | "other"
+            | "others"
+            | "sorted"
+            | "library"
+            | "collection"
+            | "collections"
+            | "favorites"
+            | "favorite"
+            | "chinese"
+            | "japanese"
+            | "english"
+            | "translated"
+            | "raw"
+            | "uncensored"
+            | "本子"
+            | "漫畫"
+            | "漫画"
+            | "同人"
+            | "同人誌"
+            | "同人志"
+            | "漢化"
+            | "汉化"
+            | "單行本"
+            | "单行本"
+            | "未分類"
+            | "未分类"
+            | "新建文件夹"
+            | "新增資料夾"
+            | "二次元"
+            | "h漫"
+            | "色漫"
+            | "里番"
+    )
+}
+
 fn scan_leading_headers(stem: &str, capture_details: bool) -> LeadingHeaderScan {
     let mut pos = 0usize;
     let mut seen_event = false;
@@ -200,6 +299,12 @@ fn scan_leading_headers(stem: &str, capture_details: bool) -> LeadingHeaderScan 
 
     while pos < stem.len() {
         pos = skip_ws(stem, pos);
+        if pos == 0
+            && let Some(after_date) = try_skip_leading_bare_date(stem)
+        {
+            pos = after_date;
+            continue;
+        }
         let Some(ch) = stem[pos..].chars().next() else {
             break;
         };
@@ -237,14 +342,44 @@ fn try_consume_leading_round(
         return Some(after);
     }
     let next_is_square = stem[after..].chars().next().is_some_and(is_square_open);
-    if !*seen_event && (next_is_square || looks_like_event(trimmed)) {
+    if looks_like_event(trimmed) || (!*seen_event && next_is_square) {
         *seen_event = true;
-        if capture_details && !trimmed.is_empty() {
+        if capture_details && !trimmed.is_empty() && out.event.is_none() {
             out.event = Some(trimmed.to_string());
         }
         return Some(after);
     }
     None
+}
+
+/// Skip a leading unbracketed date prefix such as `19.12 (C97) [Circle]` or `2020.05 [Artist]`
+/// when immediately followed by a bracketed header token.
+fn try_skip_leading_bare_date(stem: &str) -> Option<usize> {
+    let first_ws = stem.find(char::is_whitespace)?;
+    let token = &stem[..first_ws];
+    let after = skip_ws(stem, first_ws);
+    let next_ch = stem[after..].chars().next()?;
+    if !(is_round_open(next_ch) || is_square_open(next_ch)) {
+        return None;
+    }
+    if token.len() < 5 || token.len() > 10 {
+        return None;
+    }
+    let sep = token.chars().find(|c| *c == '.' || *c == '-')?;
+    let mut parts = token.split(sep);
+    let (Some(y), Some(m)) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    let y_ok = (y.len() == 2 || y.len() == 4) && y.chars().all(|c| c.is_ascii_digit());
+    let m_ok = m.len() == 2 && m.chars().all(|c| c.is_ascii_digit());
+    let d_ok = parts
+        .next()
+        .is_none_or(|d| d.len() == 2 && d.chars().all(|c| c.is_ascii_digit()));
+    if y_ok && m_ok && d_ok && parts.next().is_none() {
+        Some(after)
+    } else {
+        None
+    }
 }
 
 fn try_consume_leading_square(

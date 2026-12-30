@@ -2,10 +2,11 @@
 //! thumbnail rebuild, network diagnostics, and offline DB matching.
 
 use super::{AppController, PROGRESS_THROTTLE_MS, format_panic_payload, with_controller};
+use crate::system_fonts::{enumerate_installed_fonts, filter_installed_fonts};
 use crate::ui_helpers::{format_bytes, mode_from_int, mode_to_int};
 use crate::win_platform;
 use crate::workers::ReaderCommand;
-use crate::{CustomSourceItem, LibraryRootItem, MainWindow};
+use crate::{CustomSourceItem, FontFamilyItem, LibraryRootItem, MainWindow, Tokens};
 use doujinvault_core::db::Database;
 use doujinvault_core::metadata::eh_translation::load_eh_translation_file;
 use doujinvault_core::metadata::offline_db::run_offline_batch_match;
@@ -14,13 +15,13 @@ use doujinvault_core::metadata::proxy::{describe_system_proxy, validate_proxy_se
 use doujinvault_core::model::{
     AppSettings, BatchIntervalPreset, CardDensity, CoverFit, EdgeSensitivity, ProxyMode,
     ReaderResizeFilter, ReaderSharpenLevel, ReadingDirection, RendererBackend, SortOrder,
-    ThumbQualityPreset, TitleDisplayMode,
+    ThumbQualityPreset, TitleDisplayMode, UiFontScale,
 };
 use doujinvault_core::scanner::{
     RebuildThumbsProgress, cleanup_orphan_thumbnails, compute_thumb_cache_stats, rebuild_thumbnails,
 };
 use doujinvault_server::{LanServerHandle, ServerConfig, generate_access_token};
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,9 +63,18 @@ impl AppController {
         win.set_settings_cover_fit(self.settings.cover_fit.to_index());
         win.set_settings_default_sort_order(self.settings.default_sort_order.to_index());
         win.set_settings_title_display_mode(self.settings.title_display_mode.to_index());
+        win.set_settings_ui_font_family(self.settings.ui_font_family.clone().into());
+        win.set_settings_ui_font_scale(self.settings.ui_font_scale.to_index());
+        if refresh_stats_async {
+            win.set_settings_font_search_query(slint::SharedString::new());
+            self.ensure_installed_fonts_loaded();
+        }
+        let font_query = win.get_settings_font_search_query().to_string();
+        self.apply_font_search_filter(&win, &font_query);
         win.set_settings_thumb_quality(self.settings.thumb_quality.to_index());
 
         win.set_settings_nh_api_key(self.settings.nhentai_api_key.clone().into());
+        win.set_settings_saucenao_api_key(self.settings.saucenao_api_key.clone().into());
         win.set_settings_offline_db(self.settings.offline_db_path.clone().into());
         win.set_settings_eh_dict(self.settings.eh_translation_path.clone().into());
         win.set_settings_proxy_mode(self.settings.proxy_mode.to_index());
@@ -100,6 +110,32 @@ impl AppController {
         if refresh_stats_async {
             self.refresh_thumb_cache_stats_async();
         }
+    }
+
+    fn ensure_installed_fonts_loaded(&mut self) {
+        if self.installed_fonts.is_empty() {
+            self.installed_fonts = enumerate_installed_fonts();
+        }
+    }
+
+    fn apply_font_search_filter(&self, win: &MainWindow, query: &str) {
+        let items: Vec<FontFamilyItem> = filter_installed_fonts(&self.installed_fonts, query)
+            .into_iter()
+            .map(|f| FontFamilyItem {
+                family: f.family.clone().into(),
+                localized_name: f.localized_name.clone().into(),
+            })
+            .collect();
+        win.set_settings_total_font_count(self.installed_fonts.len() as i32);
+        win.set_settings_font_list(ModelRc::new(VecModel::from(items)));
+    }
+
+    pub(super) fn filter_settings_fonts(&mut self, query: &str) {
+        self.ensure_installed_fonts_loaded();
+        let Some(win) = self.win.upgrade() else {
+            return;
+        };
+        self.apply_font_search_filter(&win, query);
     }
 
     /// Compute thumbnail directory stats on a background thread so UI never blocks on I/O.
@@ -399,7 +435,10 @@ impl AppController {
             default_sort_asc: self.settings.default_sort_asc,
             title_display_mode: TitleDisplayMode::from_index(win.get_settings_title_display_mode()),
             thumb_quality: ThumbQualityPreset::from_index(win.get_settings_thumb_quality()),
+            ui_font_family: win.get_settings_ui_font_family().trim().to_string(),
+            ui_font_scale: UiFontScale::from_index(win.get_settings_ui_font_scale()),
             nhentai_api_key: win.get_settings_nh_api_key().trim().to_string(),
+            saucenao_api_key: win.get_settings_saucenao_api_key().trim().to_string(),
             offline_db_path: win.get_settings_offline_db().trim().to_string(),
             eh_translation_path: win.get_settings_eh_dict().trim().to_string(),
             proxy_mode,
@@ -517,6 +556,11 @@ impl AppController {
     fn apply_saved_settings_live(&mut self, win: &MainWindow, prev: &AppSettings) {
         win.set_library_card_density(self.settings.card_density.to_index());
         win.set_library_cover_fit(self.settings.cover_fit.to_index());
+        {
+            let tokens = win.global::<Tokens>();
+            tokens.set_font_family(self.settings.ui_font_family.clone().into());
+            tokens.set_font_scale(self.settings.ui_font_scale.factor());
+        }
         self.grid_model
             .set_title_mode(self.settings.title_display_mode);
         if self.settings.title_display_mode != prev.title_display_mode

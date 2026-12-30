@@ -82,6 +82,8 @@ pub(super) fn tokenize_remainder(remainder: &str) -> Vec<RemainderSeg<'_>> {
 
 /// Peel trailing `(Parody)` / `[Flags]` / `【漢化組】` segments from the right end
 /// while preserving at least one non-whitespace title segment before them.
+/// Also strips trailing release-version tags (`v2`, `ver.2`) and truncated unclosed
+/// brackets (`(紅`, `[无毒`) that otherwise block peeling preceding metadata tags.
 pub(super) fn peel_trailing_metadata<'a>(
     segs: &mut Vec<RemainderSeg<'a>>,
 ) -> Vec<RemainderSeg<'a>> {
@@ -96,6 +98,19 @@ pub(super) fn peel_trailing_metadata<'a>(
         match last {
             RemainderSeg::Text(t) if t.trim().is_empty() => {
                 segs.pop();
+            }
+            RemainderSeg::Text(t)
+                if has_non_ws_text(&segs[..segs.len() - 1])
+                    && is_trailing_noise_or_truncated_text(t) =>
+            {
+                segs.pop();
+            }
+            RemainderSeg::Text(t) if strip_trailing_noise_suffix(t).is_some() => {
+                if let Some(trimmed) = strip_trailing_noise_suffix(t)
+                    && let Some(RemainderSeg::Text(slot)) = segs.last_mut()
+                {
+                    *slot = trimmed;
+                }
             }
             RemainderSeg::Paren { inner, .. } | RemainderSeg::Bracket { inner, .. } => {
                 let keep_peeling =
@@ -112,6 +127,68 @@ pub(super) fn peel_trailing_metadata<'a>(
     }
     peeled.reverse();
     peeled
+}
+
+fn is_trailing_noise_or_truncated_text(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    // Truncated unclosed bracket caused by Windows MAX_PATH filename cutoff (e.g. `(紅`, `[无毒`)
+    if let Some(first) = trimmed.chars().next()
+        && (is_round_open(first) || is_square_open(first))
+    {
+        return true;
+    }
+    is_version_or_edition_word(trimmed)
+}
+
+fn strip_trailing_noise_suffix(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim_end();
+    // Strip unclosed truncated bracket tail inside a text segment (e.g. `Title (紅`)
+    for (idx, ch) in trimmed.char_indices().rev() {
+        if is_round_open(ch) || is_square_open(ch) {
+            let head = trimmed[..idx].trim_end();
+            if head.chars().count() >= 3 {
+                return Some(head);
+            }
+            break;
+        }
+        if is_round_close(ch) || is_square_close(ch) {
+            break;
+        }
+    }
+    // Strip trailing standalone version token separated by whitespace (e.g. `彼女催眠 1 v2`)
+    if let Some((head, tail)) = trimmed.rsplit_once(char::is_whitespace) {
+        let head_clean = head.trim_end();
+        if !head_clean.is_empty() && is_version_or_edition_word(tail.trim()) {
+            return Some(head_clean);
+        }
+    }
+    None
+}
+
+fn is_version_or_edition_word(word: &str) -> bool {
+    let low = word.to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "fix" | "fixed" | "final" | "repack" | "dl" | "raw" | "修正版" | "重嵌版" | "整合"
+    ) {
+        return true;
+    }
+    let rest = low
+        .strip_prefix("ver.")
+        .or_else(|| low.strip_prefix("ver"))
+        .or_else(|| low.strip_prefix("rev."))
+        .or_else(|| low.strip_prefix("rev"))
+        .or_else(|| low.strip_prefix('v'));
+    let Some(num) = rest else {
+        return false;
+    };
+    !num.is_empty()
+        && num.len() <= 6
+        && num.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && num.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
 pub(super) fn assemble_body_title(

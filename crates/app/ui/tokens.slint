@@ -42,13 +42,14 @@ export global Tokens {
     out property <color> tag-other-bg: #31313D;
     out property <color> tag-other-fg: #DDDDE8;
 
-    // Typography: full-width Microsoft JhengHei (NOT compressed UI variant) + generous sizes
-    out property <string> font-family: "Microsoft JhengHei";
-    out property <length> font-xs: 12px;
-    out property <length> font-sm: 13.5px;
-    out property <length> font-md: 14.5px;
-    out property <length> font-lg: 16px;
-    out property <length> font-xl: 22px;
+    // Typography: user-selectable font family & scale (reactive across all views)
+    in-out property <string> font-family: "Microsoft JhengHei";
+    in-out property <float> font-scale: 1.0;
+    out property <length> font-xs: 12px * font-scale;
+    out property <length> font-sm: 13.5px * font-scale;
+    out property <length> font-md: 14.5px * font-scale;
+    out property <length> font-lg: 16px * font-scale;
+    out property <length> font-xl: 22px * font-scale;
 
     out property <length> radius-sm: 4px;
     out property <length> radius-md: 8px;
@@ -180,6 +181,11 @@ export struct CustomSourceItem {
     name: string,
     url-template: string,
     api-key: string,
+}
+
+export struct FontFamilyItem {
+    family: string,
+    localized-name: string,
 }
 
 export struct StripPageItem {

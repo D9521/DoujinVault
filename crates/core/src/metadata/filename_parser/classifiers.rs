@@ -180,6 +180,7 @@ pub(crate) fn is_noise_or_flag_bracket(raw: &str) -> bool {
         || low == "2d-market"
         || low.contains("scanlat")
         || low.contains("repack")
+        || looks_like_release_code(trimmed)
         || trimmed == "单行本"
         || trimmed == "単行本"
         || trimmed == "成年コミック"
@@ -194,6 +195,9 @@ pub(crate) fn is_noise_or_flag_bracket(raw: &str) -> bool {
         || trimmed.contains("出资")
         || trimmed.contains("個人")
         || trimmed.contains("个人")
+        || trimmed.contains("重嵌")
+        || trimmed.contains("沒有漢化")
+        || trimmed.contains("没有汉化")
         || trimmed.contains("匯總")
         || trimmed.contains("汇总")
         || trimmed.contains("無白碼")
@@ -201,9 +205,35 @@ pub(crate) fn is_noise_or_flag_bracket(raw: &str) -> bool {
         || trimmed.contains("無白码")
 }
 
+fn looks_like_release_code(s: &str) -> bool {
+    let trimmed = s.trim();
+    // Patterns like `MJK-17-Z576`, `MJK-18-T1222`
+    let mut parts = trimmed.split('-');
+    let (Some(p0), Some(p1), Some(p2), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    p0.len() >= 2
+        && p0.len() <= 5
+        && p0.chars().all(|c| c.is_ascii_alphabetic())
+        && p1.len() == 2
+        && p1.chars().all(|c| c.is_ascii_digit())
+        && p2.len() >= 3
+        && p2.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+pub(crate) fn looks_like_date_token(s: &str) -> bool {
+    looks_like_date_bracket(s)
+        || (s.len() == 4
+            && s.chars().all(|c| c.is_ascii_digit())
+            && (s.starts_with("19") || s.starts_with("20")))
+}
+
 pub(super) fn looks_like_event(s: &str) -> bool {
     let low = s.to_ascii_lowercase();
     (low.starts_with('c') && low.len() >= 2 && low[1..].chars().all(|c| c.is_ascii_digit()))
+        || (low.starts_with("ac") && low.len() >= 3 && low[2..].chars().all(|c| c.is_ascii_digit()))
         || low.contains("comic")
         || low.contains("comiket")
         || low.contains("spark")
@@ -218,5 +248,7 @@ pub(super) fn looks_like_event(s: &str) -> bool {
         || s.contains("ふたけっと")
         || s.contains("とら祭り")
         || s.contains("コミック")
+        || s.contains("月号")
+        || s.contains("月號")
         || s == "同人誌"
 }

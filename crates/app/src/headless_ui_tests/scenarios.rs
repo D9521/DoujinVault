@@ -4,7 +4,7 @@ use super::{
     build_synthetic_manga_page, export_zoomed_comparison_sheet, make_solid_page,
     render_window_frame, write_bmp_rgb,
 };
-use crate::{MainWindow, models, ui_helpers, workers};
+use crate::{FontFamilyItem, MainWindow, Tokens, models, system_fonts, ui_helpers, workers};
 use doujinvault_core::archive::PagePayload;
 use doujinvault_core::cache::{
     PageCache, compute_prescale_width, compute_reader_page_layout, decode_and_prescale,
@@ -13,6 +13,7 @@ use doujinvault_core::cache::{
 use doujinvault_core::model::{
     ReaderResizeFilter, ReaderSharpenLevel, Tag, TagInput, TagNamespace, ViewMode,
 };
+use slint::ComponentHandle as _;
 use slint::Model as _;
 use slint::platform::software_renderer::MinimalSoftwareWindow;
 use std::path::Path;
@@ -67,6 +68,175 @@ pub(super) fn verify_settings_and_editor(
             .any(|p| p.r > 20 || p.g > 20 || p.b > 20)
     );
     ui.set_settings_data_dir_show_confirm(false);
+
+    ui.set_settings_active_tab(1);
+    let installed_fonts = system_fonts::enumerate_installed_fonts();
+    assert!(
+        !installed_fonts.is_empty(),
+        "system font enumeration must return installed fonts"
+    );
+    let font_items: Vec<FontFamilyItem> = installed_fonts
+        .iter()
+        .map(|f| FontFamilyItem {
+            family: f.family.clone().into(),
+            localized_name: f.localized_name.clone().into(),
+        })
+        .collect();
+    ui.set_settings_total_font_count(font_items.len() as i32);
+    ui.set_settings_font_list(slint::ModelRc::new(slint::VecModel::from(font_items)));
+    ui.set_settings_font_search_query(slint::SharedString::new());
+    ui.set_settings_ui_font_family("Microsoft JhengHei".into());
+    ui.set_settings_ui_font_scale(1);
+    let settings_tab1_jhenghei = render_window_frame(sw, 1360, 860);
+    let settings_tab1_min = render_window_frame(sw, 960, 620);
+    assert!(
+        settings_tab1_min
+            .iter()
+            .any(|p| p.r > 20 || p.g > 20 || p.b > 20)
+    );
+
+    // Verify real font switching at IDENTICAL scale visibly alters rendered glyphs
+    // (proving Slint 1.19 actually loads the selected font rather than silently falling back).
+    let sarasa_font = installed_fonts
+        .iter()
+        .find(|f| f.family.to_ascii_lowercase().contains("sarasa ui tc"))
+        .or_else(|| {
+            installed_fonts
+                .iter()
+                .find(|f| f.family.to_ascii_lowercase().contains("sarasa"))
+        })
+        .map(|f| f.family.clone());
+    let maple_font = installed_fonts
+        .iter()
+        .find(|f| f.family.to_ascii_lowercase().contains("maple"))
+        .map(|f| f.family.clone());
+
+    let alt_font = sarasa_font
+        .clone()
+        .or_else(|| maple_font.clone())
+        .or_else(|| {
+            installed_fonts
+                .iter()
+                .find(|f| f.family.eq_ignore_ascii_case("Microsoft YaHei"))
+                .map(|f| f.family.clone())
+        })
+        .or_else(|| {
+            installed_fonts
+                .iter()
+                .find(|f| !f.family.eq_ignore_ascii_case("Microsoft JhengHei"))
+                .map(|f| f.family.clone())
+        })
+        .unwrap_or_else(|| "Microsoft YaHei".to_string());
+
+    // Keep font scale identical (1 = 100%) and change ONLY font-family on Tokens + preview
+    {
+        let tokens = ui.global::<Tokens>();
+        tokens.set_font_family(alt_font.clone().into());
+    }
+    ui.set_settings_ui_font_family(alt_font.clone().into());
+    let settings_tab1_alt_same_scale = render_window_frame(sw, 1360, 860);
+    assert_ne!(
+        settings_tab1_jhenghei, settings_tab1_alt_same_scale,
+        "switching font family alone (Microsoft JhengHei -> {alt_font}) must visibly change rendered glyphs"
+    );
+
+    if let Some(ref maple) = maple_font
+        && maple != &alt_font
+    {
+        let tokens = ui.global::<Tokens>();
+        tokens.set_font_family(maple.clone().into());
+        ui.set_settings_ui_font_family(maple.clone().into());
+        let settings_tab1_maple = render_window_frame(sw, 1360, 860);
+        assert_ne!(
+            settings_tab1_alt_same_scale, settings_tab1_maple,
+            "switching font family ({alt_font} -> {maple}) must visibly change rendered glyphs"
+        );
+    }
+
+    // Filter list to `sarasa` and scroll down slightly to also snapshot the preview card
+    {
+        let tokens = ui.global::<Tokens>();
+        tokens.set_font_family(alt_font.clone().into());
+    }
+    ui.set_settings_ui_font_family(alt_font.into());
+    ui.set_settings_ui_font_scale(1);
+    let settings_tab1_alt_std = render_window_frame(sw, 1360, 860);
+    let settings_tab1_alt_min = render_window_frame(sw, 960, 620);
+
+    // Scroll Tab 1 down to inspect the font picker + scale/renderer + live preview card
+    let _ = render_window_frame(sw, 1360, 860);
+    sw.dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(760.0, 420.0),
+        delta_x: 0.0,
+        delta_y: -360.0,
+    });
+    let settings_tab1_scrolled_std = render_window_frame(sw, 1360, 860);
+
+    let _ = render_window_frame(sw, 960, 620);
+    sw.dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(560.0, 320.0),
+        delta_x: 0.0,
+        delta_y: -360.0,
+    });
+    let settings_tab1_scrolled_min = render_window_frame(sw, 960, 620);
+
+    // Also test searching "sarasa" and verifying filtered list + selected row visual highlight
+    let sarasa_filtered: Vec<FontFamilyItem> =
+        system_fonts::filter_installed_fonts(&installed_fonts, "更紗")
+            .into_iter()
+            .map(|f| FontFamilyItem {
+                family: f.family.clone().into(),
+                localized_name: f.localized_name.clone().into(),
+            })
+            .collect();
+    if !sarasa_filtered.is_empty() {
+        ui.set_settings_font_search_query("更紗".into());
+        ui.set_settings_font_list(slint::ModelRc::new(slint::VecModel::from(sarasa_filtered)));
+    }
+    let settings_tab1_filtered_std = render_window_frame(sw, 1360, 860);
+
+    if let Some(dir) = out_dir {
+        write_bmp_rgb(
+            &dir.join("settings_tab1_jhenghei_1360x860.bmp"),
+            1360,
+            860,
+            &settings_tab1_jhenghei,
+        );
+        write_bmp_rgb(
+            &dir.join("settings_tab1_alt_1360x860.bmp"),
+            1360,
+            860,
+            &settings_tab1_alt_std,
+        );
+        write_bmp_rgb(
+            &dir.join("settings_tab1_alt_960x620.bmp"),
+            960,
+            620,
+            &settings_tab1_alt_min,
+        );
+        write_bmp_rgb(
+            &dir.join("settings_tab1_scrolled_1360x860.bmp"),
+            1360,
+            860,
+            &settings_tab1_scrolled_std,
+        );
+        write_bmp_rgb(
+            &dir.join("settings_tab1_scrolled_960x620.bmp"),
+            960,
+            620,
+            &settings_tab1_scrolled_min,
+        );
+        write_bmp_rgb(
+            &dir.join("settings_tab1_filtered_sarasa_1360x860.bmp"),
+            1360,
+            860,
+            &settings_tab1_filtered_std,
+        );
+    }
+    {
+        let tokens = ui.global::<Tokens>();
+        tokens.set_font_family("Microsoft JhengHei".into());
+    }
 
     ui.set_settings_active_tab(2);
     ui.set_settings_reader_resize_filter(0);

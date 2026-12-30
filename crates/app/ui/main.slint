@@ -1,6 +1,6 @@
 // Root MainWindow assembling Library (0), Detail (1), Reader (2), Taxonomy Directory (3), and Settings Overlay.
 
-import { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, SmartCollectionItem, SearchHistoryItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem, FilterChipItem, RelatedBookItem, BookmarkItem, DuplicateBookItem, DuplicateGroupItem } from "tokens.slint";
+import { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, SmartCollectionItem, SearchHistoryItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, FontFamilyItem, StripPageItem, FilterChipItem, RelatedBookItem, BookmarkItem, DuplicateBookItem, DuplicateGroupItem } from "tokens.slint";
 import { LibraryView } from "library.slint";
 import { DetailView } from "detail.slint";
 import { ReaderView } from "reader.slint";
@@ -9,7 +9,7 @@ import { SettingsOverlay } from "settings.slint";
 import { DuplicatesDialogOverlay } from "duplicates_dialog.slint";
 import { ToastBanner } from "components.slint";
 
-export { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, SmartCollectionItem, SearchHistoryItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, StripPageItem, FilterChipItem, RelatedBookItem, BookmarkItem, DuplicateBookItem, DuplicateGroupItem }
+export { Tokens, BookCardData, GridRowData, TagChipData, TagRowData, TagGroupData, TaxonomyRowData, CollectionItem, SmartCollectionItem, SearchHistoryItem, CollectionRowData, AutocompleteItem, PageThumbRow, CandidateItem, LibraryRootItem, CustomSourceItem, FontFamilyItem, StripPageItem, FilterChipItem, RelatedBookItem, BookmarkItem, DuplicateBookItem, DuplicateGroupItem }
 
 export component MainWindow inherits Window {
     title: "DoujinVault — 本地原生同人本管理與閱讀器";
@@ -179,11 +179,17 @@ export component MainWindow inherits Window {
     in-out property <int> settings-cover-fit: 0;
     in-out property <int> settings-default-sort-order: 0;
     in-out property <int> settings-title-display-mode: 0;
+    in-out property <string> settings-ui-font-family: "Microsoft JhengHei";
+    in-out property <int> settings-ui-font-scale: 1;
+    in property <[FontFamilyItem]> settings-font-list;
+    in-out property <string> settings-font-search-query: "";
+    in property <int> settings-total-font-count: 0;
     in-out property <int> settings-thumb-quality: 1;
     in property <string> settings-thumb-cache-stats: "";
     in property <bool> settings-is-rebuilding-thumbs: false;
     in property <string> settings-thumb-rebuild-status: "";
     in-out property <string> settings-nh-api-key: "";
+    in-out property <string> settings-saucenao-api-key: "";
     in-out property <string> settings-offline-db: "";
     in-out property <string> settings-eh-dict: "";
     in-out property <int> settings-proxy-mode: 0;
@@ -370,6 +376,7 @@ export component MainWindow inherits Window {
     callback settings-confirm-data-dir-change(bool);
     callback settings-cancel-data-dir-change();
     callback settings-open-data-dir();
+    callback settings-font-search-changed(string);
     callback settings-toggle-rebuild-thumbs();
     callback settings-cleanup-orphan-thumbs();
     callback settings-browse-offline-db();
@@ -823,11 +830,17 @@ export component MainWindow inherits Window {
             cover-fit <=> root.settings-cover-fit;
             default-sort-order <=> root.settings-default-sort-order;
             title-display-mode <=> root.settings-title-display-mode;
+            ui-font-family <=> root.settings-ui-font-family;
+            ui-font-scale <=> root.settings-ui-font-scale;
+            font-list: root.settings-font-list;
+            font-search-query <=> root.settings-font-search-query;
+            total-font-count: root.settings-total-font-count;
             thumb-quality <=> root.settings-thumb-quality;
             thumb-cache-stats-text: root.settings-thumb-cache-stats;
             is-rebuilding-thumbs: root.settings-is-rebuilding-thumbs;
             thumb-rebuild-status-text: root.settings-thumb-rebuild-status;
             nhentai-api-key <=> root.settings-nh-api-key;
+            saucenao-api-key <=> root.settings-saucenao-api-key;
             offline-db-path <=> root.settings-offline-db;
             eh-translation-path <=> root.settings-eh-dict;
             proxy-mode <=> root.settings-proxy-mode;
@@ -887,6 +900,7 @@ export component MainWindow inherits Window {
             cancel-data-dir-change => { root.settings-cancel-data-dir-change(); }
             open-data-dir => { root.settings-open-data-dir(); }
             open-batch-log => { root.open-batch-log(); }
+            font-search-changed(q) => { root.settings-font-search-changed(q); }
             toggle-rebuild-thumbs => { root.settings-toggle-rebuild-thumbs(); }
             cleanup-orphan-thumbs => { root.settings-cleanup-orphan-thumbs(); }
             browse-offline-db => { root.settings-browse-offline-db(); }

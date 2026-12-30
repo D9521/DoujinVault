@@ -1,5 +1,6 @@
 //! Headless Slint software-renderer visual & behavioral verification harness.
 
+mod readme_shots;
 mod scenarios;
 
 use crate::MainWindow;
@@ -224,4 +225,8 @@ fn headless_settings_tab2_and_reader_1to1_visual_verification() {
     scenarios::verify_vertical_strip_jump(&ui, &sw);
     scenarios::verify_unified_detail_scroll(&ui, &sw, &demo_tags, out_dir.as_deref());
     scenarios::verify_v1_1_ux_views(&ui, &sw);
+    if let Some(shots_dir) = std::env::var_os("DV_README_SHOTS_DIR").map(PathBuf::from) {
+        std::fs::create_dir_all(&shots_dir).expect("create README screenshots dir");
+        readme_shots::export_readme_screenshots(&ui, &sw, &shots_dir);
+    }
 }

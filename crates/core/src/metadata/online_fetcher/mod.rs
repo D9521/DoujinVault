@@ -17,17 +17,20 @@ mod parsers;
 mod parsers_custom;
 mod query;
 mod scoring;
+mod visual;
 
 #[cfg(test)]
 mod tests;
 
 pub use ehentai::{
     fetch_ehentai_gdata_batch, lookup_ehentai_links, search_custom_source,
-    search_ehentai_candidates, search_ehentai_candidates_with_options,
+    search_ehentai_candidates, search_ehentai_candidates_with_cover,
+    search_ehentai_candidates_with_options,
 };
 pub use http::{sleep_cancelable, test_network_connectivity};
 pub use nhentai::{
-    smart_search_nhentai, smart_search_nhentai_with_aliases, smart_search_nhentai_with_options,
+    smart_search_nhentai, smart_search_nhentai_with_aliases, smart_search_nhentai_with_cover,
+    smart_search_nhentai_with_options,
 };
 pub use parsers::{
     parse_ehentai_gdata_json, parse_ehentai_gdata_list_json, parse_ehentai_links_from_html,
@@ -38,11 +41,16 @@ pub use query::{
     build_nhentai_structured_queries, build_smart_queries, extract_nhentai_id, format_auth_header,
     is_config_fatal_error, parse_online_reference, sanitize_nhentai_text_query,
 };
-pub use scoring::{score_candidate, score_candidate_detailed};
+pub use scoring::{
+    candidate_has_hanzi, has_hanzi, score_candidate, score_candidate_detailed,
+    sort_candidates_prefer_hanzi,
+};
+pub use visual::{CoverFingerprint, VisualMatchScore};
 
 pub(crate) use ehentai::{fetch_ehentai_gdata, lookup_ehentai_links_with_agent};
 pub(crate) use http::build_agent;
 pub(crate) use nhentai::smart_search_nhentai_with_agent;
+pub(crate) use visual::{search_saucenao_by_cover, verify_candidates_visually};
 
 use crate::error::MetadataError;
 use crate::model::{BatchIntervalPreset, ProxyMode, TagInput};
@@ -51,6 +59,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OnlineFetchConfig {
     pub nhentai_api_key: Option<String>,
+    pub saucenao_api_key: Option<String>,
     pub proxy_mode: ProxyMode,
     pub proxy_url: Option<String>,
     pub interval_preset: BatchIntervalPreset,
@@ -69,10 +78,16 @@ impl OnlineFetchConfig {
     ) -> Self {
         Self {
             nhentai_api_key: (!api_key.trim().is_empty()).then(|| api_key.trim().to_string()),
+            saucenao_api_key: None,
             proxy_mode,
             proxy_url: (!proxy.trim().is_empty()).then(|| proxy.trim().to_string()),
             interval_preset,
         }
+    }
+
+    pub fn with_saucenao_api_key(mut self, key: &str) -> Self {
+        self.saucenao_api_key = (!key.trim().is_empty()).then(|| key.trim().to_string());
+        self
     }
 }
 
@@ -146,6 +161,40 @@ impl ArtistAliasMap {
         }
         out
     }
+
+    /// Dynamically teach a Japanese/local artist or circle -> Romaji alias discovered
+    /// from a live nhentai/E-Hentai match during a batch run.
+    pub fn record_match_aliases(&mut self, local_names: &[String], matched_tags: &[TagInput]) {
+        let romaji_artists: Vec<String> = matched_tags
+            .iter()
+            .filter(|t| t.namespace == crate::model::TagNamespace::Artist)
+            .map(|t| t.name.trim().to_ascii_lowercase())
+            .filter(|n| is_usable_ascii_artist(n))
+            .collect();
+        let romaji_groups: Vec<String> = matched_tags
+            .iter()
+            .filter(|t| t.namespace == crate::model::TagNamespace::Group)
+            .map(|t| t.name.trim().to_ascii_lowercase())
+            .filter(|n| is_usable_ascii_artist(n))
+            .collect();
+        if romaji_artists.is_empty() && romaji_groups.is_empty() {
+            return;
+        }
+        for local in local_names {
+            let key = local.trim().to_ascii_lowercase();
+            if key.chars().count() < 2 || key.is_ascii() {
+                continue;
+            }
+            if romaji_artists.len() == 1 {
+                let entry = self.artist_aliases.entry(key.clone()).or_default();
+                push_unique_ci(entry, romaji_artists[0].clone());
+            }
+            if romaji_groups.len() == 1 {
+                let entry = self.group_aliases.entry(key).or_default();
+                push_unique_ci(entry, romaji_groups[0].clone());
+            }
+        }
+    }
 }
 
 pub(super) fn is_usable_ascii_artist(trimmed: &str) -> bool {
@@ -189,24 +238,36 @@ pub fn fetch_by_reference(
 ) -> Result<FetchedMetadata, MetadataError> {
     let reference = parse_online_reference(input)?;
     let agent = build_agent(cfg)?;
+    fetch_online_reference_with_agent(&agent, &reference, cfg, None)
+}
 
+pub(crate) fn fetch_online_reference_with_agent(
+    agent: &ureq::Agent,
+    reference: &OnlineReference,
+    cfg: &OnlineFetchConfig,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<FetchedMetadata, MetadataError> {
     match reference {
         OnlineReference::Nhentai { id } => {
             let url = format!("https://nhentai.net/api/v2/galleries/{id}");
             let body = http::get_nhentai_v2_json(
-                &agent,
+                agent,
                 &url,
                 cfg.nhentai_api_key.as_deref(),
                 cfg.interval_preset,
-                None,
+                cancel,
             )?;
             let mut meta = parse_nhentai_gallery_json(&body)?;
             meta.confidence = 100;
             Ok(meta)
         }
         OnlineReference::EHentai { gid, token } => {
-            let mut list =
-                ehentai::fetch_ehentai_gdata(&agent, &[(gid, token)], cfg.interval_preset, None)?;
+            let mut list = ehentai::fetch_ehentai_gdata(
+                agent,
+                &[(*gid, token.clone())],
+                cfg.interval_preset,
+                cancel,
+            )?;
             let mut meta = list
                 .pop()
                 .ok_or_else(|| MetadataError::Parse("E-Hentai 查無對應畫廊".to_string()))?;
@@ -214,4 +275,82 @@ pub fn fetch_by_reference(
             Ok(meta)
         }
     }
+}
+
+/// Optional SauceNAO reverse image search ("以圖搜圖") fallback: uploads a compact cover JPEG,
+/// hydrates direct nhentai/E-Hentai links or searches nhentai using discovered Kanji titles,
+/// and prioritizes Hanzi-titled editions.
+#[allow(clippy::too_many_arguments)]
+pub fn search_by_cover_saucenao(
+    cover_path: &std::path::Path,
+    local_pages: u32,
+    local_lang: &str,
+    aliases: Option<&ArtistAliasMap>,
+    cfg: &OnlineFetchConfig,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<FetchedMetadata>, MetadataError> {
+    let agent = build_agent(cfg)?;
+    search_by_cover_saucenao_with_agent(
+        &agent,
+        cover_path,
+        local_pages,
+        local_lang,
+        aliases,
+        cfg,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_by_cover_saucenao_with_agent(
+    agent: &ureq::Agent,
+    cover_path: &std::path::Path,
+    local_pages: u32,
+    local_lang: &str,
+    aliases: Option<&ArtistAliasMap>,
+    cfg: &OnlineFetchConfig,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<FetchedMetadata>, MetadataError> {
+    let Some(ref api_key) = cfg.saucenao_api_key else {
+        return Ok(Vec::new());
+    };
+    if !cover_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let hints = search_saucenao_by_cover(agent, cover_path, api_key, cfg.interval_preset, cancel)?;
+    let local_fp = CoverFingerprint::from_file(cover_path);
+    let mut results = Vec::new();
+
+    for reference in hints.references.iter().take(2) {
+        if let Ok(mut meta) = fetch_online_reference_with_agent(agent, reference, cfg, cancel) {
+            meta.confidence = 92;
+            results.push(meta);
+        }
+    }
+
+    if !results.iter().any(candidate_has_hanzi)
+        && let Some(title_hint) = hints.title_hints.first()
+        && let Ok(nh_list) = smart_search_nhentai_with_agent(
+            agent,
+            title_hint,
+            &hints.artist_hints,
+            local_pages,
+            local_lang,
+            aliases,
+            local_fp.as_ref(),
+            cfg,
+            cancel,
+            1,
+        )
+    {
+        for item in nh_list {
+            if !results.iter().any(|r| r.source_url == item.source_url) {
+                results.push(item);
+            }
+        }
+    }
+
+    sort_candidates_prefer_hanzi(&mut results, local_lang);
+    results.truncate(3);
+    Ok(results)
 }

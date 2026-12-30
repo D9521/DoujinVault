@@ -133,6 +133,10 @@ pub fn build_smart_queries(title: &str, artists: &[String]) -> Vec<String> {
 }
 
 fn append_stem_and_variant_queries(core: &str, queries: &mut Vec<String>) {
+    let split_mixed = insert_cjk_ascii_spaces(core);
+    if !split_mixed.is_empty() && split_mixed != core {
+        push_unique_ci(queries, split_mixed);
+    }
     if let Some(series_stem) = strip_trailing_volume_marker(core) {
         push_unique_ci(queries, series_stem);
     }
@@ -142,28 +146,39 @@ fn append_stem_and_variant_queries(core: &str, queries: &mut Vec<String>) {
             push_unique_ci(queries, head_series);
         }
     }
+    if let Some(short_head) = extract_long_title_head_clause(core) {
+        push_unique_ci(queries, short_head);
+    }
     let unbracketed = replace_inner_brackets_with_spaces(core);
     if !unbracketed.is_empty() && unbracketed != core {
         push_unique_ci(queries, unbracketed);
     }
-    let split_mixed = insert_cjk_ascii_spaces(core);
-    if !split_mixed.is_empty() && split_mixed != core {
-        push_unique_ci(queries, split_mixed);
-    }
 }
 
 /// Sanitize a free-text query before sending to nhentai `/api/v2/search`.
-/// Critically replaces `-` so nhentai does NOT interpret `-word` as an exclusion operator.
+/// Critically replaces `-` so nhentai does NOT interpret `-word` as an exclusion operator,
+/// and inserts spaces at CJK<->ASCII boundaries (e.g. `東方陵辱14` -> `東方陵辱 14`) so
+/// nhentai's search index matches CJK titles glued to numbers/letters.
 pub fn sanitize_nhentai_text_query(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| match c {
             '-' | '_' | '～' | '~' | '―' | '─' | '❤' | '♥' | '♡' | '★' | '☆' | '♪' | '♂' | '♀'
-            | '○' | '〇' | '●' | '…' => ' ',
+            | '○' | '〇' | '●' | '…' | '・' | '·' => ' ',
             other => other,
         })
         .collect();
-    collapse_whitespace(&cleaned)
+    insert_cjk_ascii_spaces(&cleaned)
+}
+
+pub(super) fn build_pages_clause(local_pages: u32) -> Option<String> {
+    if local_pages == 0 {
+        return None;
+    }
+    let tol = if local_pages >= 60 { 5 } else { 4 };
+    let lo = local_pages.saturating_sub(tol).max(1);
+    let hi = local_pages.saturating_add(tol);
+    Some(format!("pages:>={lo} pages:<={hi}"))
 }
 
 /// Build structured nhentai tag + page-range queries (`artist:"..." pages:>=lo pages:<=hi`)
@@ -173,13 +188,12 @@ pub fn build_nhentai_structured_queries(
     aliases: Option<&ArtistAliasMap>,
     local_pages: u32,
 ) -> Vec<String> {
-    if local_pages == 0 || artists.is_empty() {
+    if artists.is_empty() {
         return Vec::new();
     }
-    let tol = if local_pages >= 60 { 5 } else { 4 };
-    let lo = local_pages.saturating_sub(tol).max(1);
-    let hi = local_pages.saturating_add(tol);
-    let pages_clause = format!("pages:>={lo} pages:<={hi}");
+    let Some(pages_clause) = build_pages_clause(local_pages) else {
+        return Vec::new();
+    };
 
     let mut out = Vec::new();
     for (ns, term) in resolve_structured_artist_terms(artists, aliases) {
@@ -254,6 +268,21 @@ fn strip_subtitle_tail(title: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// For very long titles with space-separated subtitles (e.g. `東方陵辱29 でっち上げ記事で...`
+/// or `レンタル種付けおじさん 1 27歳処女が...`), extract the concise leading work title.
+fn extract_long_title_head_clause(title: &str) -> Option<String> {
+    if title.chars().count() < 16 {
+        return None;
+    }
+    let (head, _) = title.split_once(char::is_whitespace)?;
+    let clean = head.trim();
+    if clean.chars().count() >= 4 && clean.len() + 4 < title.len() {
+        Some(clean.to_string())
+    } else {
+        None
+    }
 }
 
 fn insert_cjk_ascii_spaces(s: &str) -> String {

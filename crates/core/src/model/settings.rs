@@ -1,9 +1,9 @@
 //! Application settings model with credential-redacted `Debug` formatting.
 
 use super::{
-    BatchIntervalPreset, CardDensity, CoverFit, EdgeSensitivity, ProxyMode, ReaderResizeFilter,
-    ReaderSharpenLevel, ReadingDirection, RendererBackend, SortOrder, ThumbQualityPreset,
-    TitleDisplayMode, ViewMode,
+    BatchIntervalPreset, CardDensity, CoverFit, DEFAULT_UI_FONT_FAMILY, EdgeSensitivity, ProxyMode,
+    ReaderResizeFilter, ReaderSharpenLevel, ReadingDirection, RendererBackend, SortOrder,
+    ThumbQualityPreset, TitleDisplayMode, UiFontScale, ViewMode,
 };
 use crate::metadata::proxy::redact_proxy_url;
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,8 @@ pub struct AppSettings {
     pub default_sort_asc: bool,
     pub title_display_mode: TitleDisplayMode,
     pub thumb_quality: ThumbQualityPreset,
+    pub ui_font_family: String,
+    pub ui_font_scale: UiFontScale,
 
     // Tab 3: Reader Experience
     pub default_view_mode: ViewMode,
@@ -42,6 +44,7 @@ pub struct AppSettings {
     pub offline_db_path: String,
     pub eh_translation_path: String,
     pub nhentai_api_key: String,
+    pub saucenao_api_key: String,
     pub proxy_mode: ProxyMode,
     pub proxy_url: String,
     pub batch_interval_preset: BatchIntervalPreset,
@@ -65,6 +68,8 @@ impl fmt::Debug for AppSettings {
             .field("default_sort_asc", &self.default_sort_asc)
             .field("title_display_mode", &self.title_display_mode)
             .field("thumb_quality", &self.thumb_quality)
+            .field("ui_font_family", &self.ui_font_family)
+            .field("ui_font_scale", &self.ui_font_scale)
             .field("default_view_mode", &self.default_view_mode)
             .field("reading_direction", &self.reading_direction)
             .field("edge_sensitivity", &self.edge_sensitivity)
@@ -86,6 +91,14 @@ impl fmt::Debug for AppSettings {
             .field(
                 "nhentai_api_key",
                 &if self.nhentai_api_key.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                },
+            )
+            .field(
+                "saucenao_api_key",
+                &if self.saucenao_api_key.is_empty() {
                     ""
                 } else {
                     "[REDACTED]"
@@ -121,6 +134,8 @@ impl Default for AppSettings {
             default_sort_asc: false,
             title_display_mode: TitleDisplayMode::OriginalFilename,
             thumb_quality: ThumbQualityPreset::StandardHd,
+            ui_font_family: DEFAULT_UI_FONT_FAMILY.to_string(),
+            ui_font_scale: UiFontScale::Standard,
             default_view_mode: ViewMode::FitWidth,
             reading_direction: ReadingDirection::Rtl,
             edge_sensitivity: EdgeSensitivity::Standard,
@@ -137,6 +152,7 @@ impl Default for AppSettings {
             offline_db_path: String::new(),
             eh_translation_path: String::new(),
             nhentai_api_key: String::new(),
+            saucenao_api_key: String::new(),
             proxy_mode: ProxyMode::System,
             proxy_url: String::new(),
             batch_interval_preset: BatchIntervalPreset::Standard,

@@ -5,7 +5,7 @@ use crate::error::DbError;
 use crate::model::{
     AppSettings, BatchIntervalPreset, CardDensity, CoverFit, CustomMetadataSource, EdgeSensitivity,
     ProxyMode, ReaderResizeFilter, ReaderSharpenLevel, ReadingDirection, RendererBackend,
-    SortOrder, ThumbQualityPreset, TitleDisplayMode, ViewMode, WindowGeometry,
+    SortOrder, ThumbQualityPreset, TitleDisplayMode, UiFontScale, ViewMode, WindowGeometry,
 };
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
@@ -219,9 +219,12 @@ fn serialize_settings_pairs(settings: &AppSettings) -> Vec<(&'static str, String
             settings.title_display_mode.as_str().to_string(),
         ),
         ("thumb_quality", settings.thumb_quality.as_str().to_string()),
+        ("ui_font_family", settings.ui_font_family.clone()),
+        ("ui_font_scale", settings.ui_font_scale.as_str().to_string()),
         ("offline_db_path", settings.offline_db_path.clone()),
         ("eh_translation_path", settings.eh_translation_path.clone()),
         ("nhentai_api_key", settings.nhentai_api_key.clone()),
+        ("saucenao_api_key", settings.saucenao_api_key.clone()),
         ("proxy_mode", settings.proxy_mode.as_str().to_string()),
         ("proxy_url", settings.proxy_url.clone()),
         (
@@ -306,9 +309,12 @@ fn apply_setting_kv(
         "default_sort_asc" => settings.default_sort_asc = parse_bool_setting(&v, false),
         "title_display_mode" => settings.title_display_mode = TitleDisplayMode::from_str_db(&v),
         "thumb_quality" => settings.thumb_quality = ThumbQualityPreset::from_str_db(&v),
+        "ui_font_family" => settings.ui_font_family = v,
+        "ui_font_scale" => settings.ui_font_scale = UiFontScale::from_str_db(&v),
         "offline_db_path" => settings.offline_db_path = v,
         "eh_translation_path" => settings.eh_translation_path = v,
         "nhentai_api_key" => settings.nhentai_api_key = v,
+        "saucenao_api_key" => settings.saucenao_api_key = v,
         "proxy_mode" => {
             settings.proxy_mode = ProxyMode::from_str_db(&v);
             *has_explicit_proxy_mode = true;

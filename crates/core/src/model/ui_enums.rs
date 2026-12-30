@@ -397,3 +397,66 @@ impl SortDirection {
         matches!(self, Self::Asc)
     }
 }
+
+pub const DEFAULT_UI_FONT_FAMILY: &str = "Microsoft JhengHei";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UiFontScale {
+    /// 92% compact UI text scale
+    Compact,
+    /// 100% standard UI text scale (default)
+    #[default]
+    Standard,
+    /// 110% comfortable UI text scale
+    Comfortable,
+    /// 120% large UI text scale
+    Large,
+}
+
+impl UiFontScale {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Standard => "standard",
+            Self::Comfortable => "comfortable",
+            Self::Large => "large",
+        }
+    }
+
+    pub fn from_str_db(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "compact" | "92" => Self::Compact,
+            "comfortable" | "110" => Self::Comfortable,
+            "large" | "120" => Self::Large,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn to_index(self) -> i32 {
+        match self {
+            Self::Compact => 0,
+            Self::Standard => 1,
+            Self::Comfortable => 2,
+            Self::Large => 3,
+        }
+    }
+
+    pub fn from_index(idx: i32) -> Self {
+        match idx {
+            0 => Self::Compact,
+            2 => Self::Comfortable,
+            3 => Self::Large,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Compact => 0.92,
+            Self::Standard => 1.0,
+            Self::Comfortable => 1.10,
+            Self::Large => 1.20,
+        }
+    }
+}

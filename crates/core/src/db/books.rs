@@ -299,7 +299,7 @@ impl Database {
         }
         let placeholders = vec!["?"; book_ids.len()].join(",");
         let books_sql = format!(
-            "SELECT id, raw_filename, title, title_norm, page_count, cover_sha1, language_badge
+            "SELECT id, file_path, thumb_rel_path, raw_filename, title, title_norm, page_count, cover_sha1, language_badge
              FROM books
              WHERE id IN ({placeholders})
              ORDER BY id ASC"
@@ -313,12 +313,14 @@ impl Database {
             .query_map(params_from_iter(id_params.iter()), |r| {
                 Ok(UnmatchedBookRow {
                     id: r.get(0)?,
-                    raw_filename: r.get(1)?,
-                    title: r.get(2)?,
-                    title_norm: r.get(3)?,
-                    page_count: r.get::<_, i64>(4)?.max(0) as u32,
-                    cover_sha1: r.get(5)?,
-                    language_badge: r.get(6)?,
+                    file_path: r.get(1)?,
+                    thumb_rel_path: r.get(2)?,
+                    raw_filename: r.get(3)?,
+                    title: r.get(4)?,
+                    title_norm: r.get(5)?,
+                    page_count: r.get::<_, i64>(6)?.max(0) as u32,
+                    cover_sha1: r.get(7)?,
+                    language_badge: r.get(8)?,
                     artists: Vec::new(),
                 })
             })?
@@ -379,7 +381,7 @@ impl Database {
             UnmatchedFilter::NotFoundOnly => "AND COALESCE(nh_not_found, 0) = 1",
         };
         let books_sql = format!(
-            "SELECT id, raw_filename, title, title_norm, page_count, cover_sha1, language_badge
+            "SELECT id, file_path, thumb_rel_path, raw_filename, title, title_norm, page_count, cover_sha1, language_badge
              FROM books
              WHERE metadata_status IN ('unmatched', 'tier0') {extra_where}
              ORDER BY id ASC"
@@ -389,12 +391,14 @@ impl Database {
             .query_map([], |r| {
                 Ok(UnmatchedBookRow {
                     id: r.get(0)?,
-                    raw_filename: r.get(1)?,
-                    title: r.get(2)?,
-                    title_norm: r.get(3)?,
-                    page_count: r.get::<_, i64>(4)?.max(0) as u32,
-                    cover_sha1: r.get(5)?,
-                    language_badge: r.get(6)?,
+                    file_path: r.get(1)?,
+                    thumb_rel_path: r.get(2)?,
+                    raw_filename: r.get(3)?,
+                    title: r.get(4)?,
+                    title_norm: r.get(5)?,
+                    page_count: r.get::<_, i64>(6)?.max(0) as u32,
+                    cover_sha1: r.get(7)?,
+                    language_badge: r.get(8)?,
                     artists: Vec::new(),
                 })
             })?

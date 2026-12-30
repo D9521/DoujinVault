@@ -230,6 +230,7 @@ impl AppController {
         self.batch_cancel = Some(Arc::clone(&cancel));
         let cfg = self.online_cfg();
         let db_path = self.db_path.clone();
+        let thumbs_dir = self.thumbs_dir.clone();
         let log_path = self.batch_log_path();
         let dict = self.translation_dict.clone();
         let run_opts = BatchRunOptions {
@@ -260,7 +261,8 @@ impl AppController {
                         let mut bg_db = Database::open(&db_path)
                             .map_err(|e| format!("背景執行緒無法開啟資料庫：{e}"))?;
                         let aliases = bg_db.learn_artist_aliases().unwrap_or_default();
-                        let provider = LiveMetadataProvider::with_aliases(&cfg, aliases);
+                        let provider = LiveMetadataProvider::with_aliases(&cfg, aliases)
+                            .with_thumbs_dir(thumbs_dir);
                         let min_gap = Duration::from_millis(PROGRESS_THROTTLE_MS);
                         let mut last_push: Option<Instant> = None;
                         let mut log_marked = false;

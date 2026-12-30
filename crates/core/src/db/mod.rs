@@ -63,6 +63,8 @@ pub struct BookThumbRow {
 #[derive(Debug, Clone)]
 pub struct UnmatchedBookRow {
     pub id: i64,
+    pub file_path: String,
+    pub thumb_rel_path: String,
     pub raw_filename: String,
     pub title: String,
     pub title_norm: String,

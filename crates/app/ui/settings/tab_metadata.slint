@@ -6,6 +6,7 @@ import { OptionPill, SettingRow } from "../components.slint";
 export component SettingsTabMetadata inherits VerticalLayout {
     in property <[CustomSourceItem]> custom-sources;
     in-out property <string> nhentai-api-key;
+    in-out property <string> saucenao-api-key;
     in-out property <string> offline-db-path;
     in-out property <string> eh-translation-path;
     in-out property <int> proxy-mode: 0;
@@ -113,6 +114,41 @@ export component SettingsTabMetadata inherits VerticalLayout {
                 height: parent.height;
                 input-type: InputType.password;
                 text <=> root.nhentai-api-key;
+                color: Tokens.text-primary;
+                font-family: Tokens.font-family;
+                font-size: Tokens.font-sm;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Optional SauceNAO Reverse Image Search API Key ("以圖搜圖")
+    SettingRow {
+        label: "SauceNAO Key";
+        label-width: 124px;
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: snk-in.has-focus ? Tokens.accent : Tokens.border;
+            if root.saucenao-api-key == "" : Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text: "選填：SauceNAO 免費 API Key（啟用外部以圖搜圖救援雜亂檔名；內建封面比對免填）";
+                color: Tokens.text-muted;
+                font-family: Tokens.font-family;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            snk-in := TextInput {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                input-type: InputType.password;
+                text <=> root.saucenao-api-key;
                 color: Tokens.text-primary;
                 font-family: Tokens.font-family;
                 font-size: Tokens.font-sm;

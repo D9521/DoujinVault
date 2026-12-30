@@ -5,8 +5,8 @@ use crate::CandidateItem;
 use doujinvault_core::metadata::apply_translation_dict;
 use doujinvault_core::metadata::filename_parser::normalize_title;
 use doujinvault_core::metadata::online_fetcher::{
-    FetchedMetadata, fetch_by_reference, search_custom_source,
-    search_ehentai_candidates_with_options, smart_search_nhentai_with_aliases,
+    CoverFingerprint, FetchedMetadata, fetch_by_reference, search_by_cover_saucenao,
+    search_custom_source, search_ehentai_candidates_with_cover, smart_search_nhentai_with_cover,
 };
 use doujinvault_core::model::MetadataStatus;
 use slint::{ModelRc, VecModel};
@@ -105,6 +105,8 @@ impl AppController {
         };
         let (title, artists, lang_badge) = resolve_detail_search_inputs(&detail);
         let pages = detail.page_count;
+        let cover_path = (!detail.thumb_rel_path.trim().is_empty())
+            .then(|| self.thumbs_dir.join(&detail.thumb_rel_path));
         let cfg = self.online_cfg();
         let aliases = self.db.learn_artist_aliases().ok();
 
@@ -112,16 +114,33 @@ impl AppController {
             "dv-nh-search",
             "無法啟動查詢執行緒",
             move || {
-                smart_search_nhentai_with_aliases(
+                let cover_fp = cover_path.as_deref().and_then(CoverFingerprint::from_file);
+                let mut list = smart_search_nhentai_with_cover(
                     &title,
                     &artists,
                     pages,
                     &lang_badge,
                     aliases.as_ref(),
+                    cover_fp.as_ref(),
                     &cfg,
                     None,
                     3,
-                )
+                )?;
+                if list.is_empty()
+                    && cfg.saucenao_api_key.is_some()
+                    && let Some(ref cp) = cover_path
+                    && let Ok(rescued) = search_by_cover_saucenao(
+                        cp,
+                        pages,
+                        &lang_badge,
+                        aliases.as_ref(),
+                        &cfg,
+                        None,
+                    )
+                {
+                    list = rescued;
+                }
+                Ok::<Vec<FetchedMetadata>, doujinvault_core::error::MetadataError>(list)
             },
             move |ctrl, outcome| match outcome {
                 Ok(Ok(list)) if !list.is_empty() => ctrl.present_candidates(book_id, list),
@@ -163,19 +182,23 @@ impl AppController {
         let (title, artists, lang_badge) = resolve_detail_search_inputs(&detail);
         let sha1 = detail.cover_sha1.clone();
         let pages = detail.page_count;
+        let cover_path = (!detail.thumb_rel_path.trim().is_empty())
+            .then(|| self.thumbs_dir.join(&detail.thumb_rel_path));
         let cfg = self.online_cfg();
-        self.show_toast("正在透過 E-Hentai（封面雜湊＋標題）查詢...");
+        self.show_toast("正在透過 E-Hentai（封面雜湊＋視覺比對＋標題）查詢...");
 
         self.spawn_detail_fetch(
             "dv-eh-search",
             "無法啟動 E-Hentai 搜尋執行緒",
             move || {
-                search_ehentai_candidates_with_options(
+                let cover_fp = cover_path.as_deref().and_then(CoverFingerprint::from_file);
+                search_ehentai_candidates_with_cover(
                     &title,
                     &sha1,
                     pages,
                     &artists,
                     &lang_badge,
+                    cover_fp.as_ref(),
                     &cfg,
                     None,
                 )

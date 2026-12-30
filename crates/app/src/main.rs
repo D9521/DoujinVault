@@ -7,6 +7,7 @@ mod folder_watcher;
 #[cfg(test)]
 mod headless_ui_tests;
 mod models;
+mod system_fonts;
 mod ui_helpers;
 mod win_platform;
 mod workers;

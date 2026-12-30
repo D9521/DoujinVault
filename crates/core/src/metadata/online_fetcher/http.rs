@@ -14,6 +14,7 @@ const NHENTAI_MIN_INTERVAL: Duration = Duration::from_millis(1500);
 const EH_WEB_MIN_INTERVAL: Duration = Duration::from_millis(1200);
 const EH_API_MIN_INTERVAL: Duration = Duration::from_millis(900);
 const CUSTOM_MIN_INTERVAL: Duration = Duration::from_millis(900);
+const SAUCENAO_MIN_INTERVAL: Duration = Duration::from_millis(6000);
 
 pub(super) const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -27,6 +28,7 @@ pub(super) enum RateHost {
     EHentaiWeb,
     EHentaiApi,
     Custom,
+    SauceNao,
 }
 
 impl RateHost {
@@ -36,6 +38,7 @@ impl RateHost {
             Self::EHentaiWeb => EH_WEB_MIN_INTERVAL.as_millis() as u64,
             Self::EHentaiApi => EH_API_MIN_INTERVAL.as_millis() as u64,
             Self::Custom => CUSTOM_MIN_INTERVAL.as_millis() as u64,
+            Self::SauceNao => SAUCENAO_MIN_INTERVAL.as_millis() as u64,
         };
         Duration::from_millis(preset.scale_millis(base_ms))
     }

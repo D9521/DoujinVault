@@ -141,6 +141,35 @@ impl BatchRunState {
             }
         }
 
+        // Optional external visual reverse-image rescue (SauceNAO) when text + SHA-1 + local
+        // cover verification still missed.
+        if chosen.is_none() && !is_cancelled(env.cancel) {
+            match env.provider.search_cover_rescue(book, &prof, env.cancel) {
+                Ok(cands) => {
+                    if let Some(best) = cands
+                        .into_iter()
+                        .find(|c| c.confidence >= NHENTAI_ACCEPT_THRESHOLD)
+                    {
+                        let is_nh = best.source_url.to_ascii_lowercase().contains("nhentai");
+                        chosen = Some((best, is_nh));
+                    }
+                }
+                Err(MetadataError::Cancelled) => {
+                    self.summary.cancelled = true;
+                    return StepControl::Stop;
+                }
+                Err(err) => {
+                    self.logger
+                        .log(&format!("WARN[SauceNAO] book={} err={err}", book.id));
+                }
+            }
+        }
+
+        if let Some((ref matched, _)) = chosen {
+            env.provider
+                .learn_aliases_from_match(&prof.artists, matched);
+        }
+
         if is_cancelled(env.cancel) {
             self.summary.cancelled = true;
             return StepControl::Stop;
@@ -166,13 +195,7 @@ impl BatchRunState {
         cancel: Option<&AtomicBool>,
         nh_err: &mut Option<String>,
     ) -> Result<Option<(FetchedMetadata, bool)>, StepControl> {
-        match provider.search_nhentai(
-            &prof.title,
-            &prof.artists,
-            book.page_count,
-            &prof.language_badge,
-            cancel,
-        ) {
+        match provider.search_nhentai_for_book(book, prof, book.page_count, cancel) {
             Ok(cands) => {
                 self.consecutive_nh_errors = 0;
                 let hit = cands
@@ -330,14 +353,7 @@ impl BatchRunState {
         cancel: Option<&AtomicBool>,
         eh_err: &mut Option<String>,
     ) -> Result<Option<(FetchedMetadata, bool)>, StepControl> {
-        match provider.search_ehentai(
-            &prof.title,
-            &book.cover_sha1,
-            book.page_count,
-            &prof.artists,
-            &prof.language_badge,
-            cancel,
-        ) {
+        match provider.search_ehentai_for_book(book, prof, cancel) {
             Ok(cands) => {
                 let hit = cands
                     .into_iter()

@@ -5,13 +5,15 @@ use crate::db::UnmatchedBookRow;
 use crate::error::MetadataError;
 use crate::metadata::filename_parser::normalize_title;
 use crate::metadata::online_fetcher::{
-    ArtistAliasMap, EhLinkLookup, FetchedMetadata, MatchContext, OnlineFetchConfig, build_agent,
-    fetch_ehentai_gdata, lookup_ehentai_links_with_agent, score_candidate_detailed,
-    smart_search_nhentai_with_agent,
+    ArtistAliasMap, CoverFingerprint, EhLinkLookup, FetchedMetadata, MatchContext,
+    OnlineFetchConfig, build_agent, fetch_ehentai_gdata, lookup_ehentai_links_with_agent,
+    score_candidate_detailed, search_by_cover_saucenao_with_agent, smart_search_nhentai_with_agent,
+    sort_candidates_prefer_hanzi, verify_candidates_visually,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, RwLock};
 
 /// Abstraction over live network fetchers so batch degradation & fallback logic can be
 /// exhaustively unit-tested offline without hitting real servers.
@@ -34,6 +36,53 @@ pub trait BatchMetadataProvider {
         local_lang: &str,
         cancel: Option<&AtomicBool>,
     ) -> Result<Vec<FetchedMetadata>, MetadataError>;
+
+    /// Cover-aware nhentai search (default delegates to `search_nhentai` for mock providers).
+    fn search_nhentai_for_book(
+        &self,
+        _book: &UnmatchedBookRow,
+        prof: &ResolvedBookQuery,
+        local_pages: u32,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+        self.search_nhentai(
+            &prof.title,
+            &prof.artists,
+            local_pages,
+            &prof.language_badge,
+            cancel,
+        )
+    }
+
+    /// Cover-aware E-Hentai search (default delegates to `search_ehentai` for mock providers).
+    fn search_ehentai_for_book(
+        &self,
+        book: &UnmatchedBookRow,
+        prof: &ResolvedBookQuery,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+        self.search_ehentai(
+            &prof.title,
+            &book.cover_sha1,
+            book.page_count,
+            &prof.artists,
+            &prof.language_badge,
+            cancel,
+        )
+    }
+
+    /// Optional cover reverse-image rescue (e.g. SauceNAO when configured).
+    fn search_cover_rescue(
+        &self,
+        _book: &UnmatchedBookRow,
+        _prof: &ResolvedBookQuery,
+        _cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+        Ok(Vec::new())
+    }
+
+    /// Feed a newly matched book's artist/group tags into the live alias table.
+    fn learn_aliases_from_match(&self, _local_artists: &[String], _matched: &FetchedMetadata) {}
 
     /// Optional batch E-Hentai lookup optimization (collect links for a window of books and
     /// hydrate up to 25 galleries in a single `api.e-hentai.org/api.php` POST).
@@ -67,7 +116,8 @@ pub trait BatchMetadataProvider {
 
 pub struct LiveMetadataProvider<'a> {
     cfg: &'a OnlineFetchConfig,
-    aliases: Option<ArtistAliasMap>,
+    aliases: RwLock<ArtistAliasMap>,
+    thumbs_dir: Option<PathBuf>,
     agent: OnceLock<Result<ureq::Agent, String>>,
 }
 
@@ -75,7 +125,8 @@ impl<'a> LiveMetadataProvider<'a> {
     pub fn new(cfg: &'a OnlineFetchConfig) -> Self {
         Self {
             cfg,
-            aliases: None,
+            aliases: RwLock::new(ArtistAliasMap::default()),
+            thumbs_dir: None,
             agent: OnceLock::new(),
         }
     }
@@ -83,9 +134,37 @@ impl<'a> LiveMetadataProvider<'a> {
     pub fn with_aliases(cfg: &'a OnlineFetchConfig, aliases: ArtistAliasMap) -> Self {
         Self {
             cfg,
-            aliases: Some(aliases),
+            aliases: RwLock::new(aliases),
+            thumbs_dir: None,
             agent: OnceLock::new(),
         }
+    }
+
+    pub fn with_thumbs_dir(mut self, thumbs_dir: PathBuf) -> Self {
+        self.thumbs_dir = Some(thumbs_dir);
+        self
+    }
+
+    fn cover_path_for_book(&self, book: &UnmatchedBookRow) -> Option<PathBuf> {
+        let dir = self.thumbs_dir.as_ref()?;
+        let rel = book.thumb_rel_path.trim();
+        if rel.is_empty() {
+            return None;
+        }
+        let full = dir.join(rel);
+        full.is_file().then_some(full)
+    }
+
+    fn cover_fingerprint_for_book(&self, book: &UnmatchedBookRow) -> Option<CoverFingerprint> {
+        let path = self.cover_path_for_book(book)?;
+        CoverFingerprint::from_file(&path)
+    }
+
+    fn snapshot_aliases(&self) -> ArtistAliasMap {
+        self.aliases
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn get_agent(&self) -> Result<&ureq::Agent, MetadataError> {
@@ -109,13 +188,39 @@ impl BatchMetadataProvider for LiveMetadataProvider<'_> {
         cancel: Option<&AtomicBool>,
     ) -> Result<Vec<FetchedMetadata>, MetadataError> {
         let agent = self.get_agent()?;
+        let aliases = self.snapshot_aliases();
         smart_search_nhentai_with_agent(
             agent,
             title,
             artists,
             local_pages,
             local_lang,
-            self.aliases.as_ref(),
+            Some(&aliases),
+            None,
+            self.cfg,
+            cancel,
+            1,
+        )
+    }
+
+    fn search_nhentai_for_book(
+        &self,
+        book: &UnmatchedBookRow,
+        prof: &ResolvedBookQuery,
+        local_pages: u32,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+        let agent = self.get_agent()?;
+        let aliases = self.snapshot_aliases();
+        let cover_fp = self.cover_fingerprint_for_book(book);
+        smart_search_nhentai_with_agent(
+            agent,
+            &prof.title,
+            &prof.artists,
+            local_pages,
+            &prof.language_badge,
+            Some(&aliases),
+            cover_fp.as_ref(),
             self.cfg,
             cancel,
             1,
@@ -131,33 +236,63 @@ impl BatchMetadataProvider for LiveMetadataProvider<'_> {
         local_lang: &str,
         cancel: Option<&AtomicBool>,
     ) -> Result<Vec<FetchedMetadata>, MetadataError> {
-        let agent = self.get_agent()?;
-        let lookup = lookup_ehentai_links_with_agent(
-            agent,
+        self.search_ehentai_internal(
             title,
             cover_sha1,
+            local_pages,
             artists,
-            self.cfg.interval_preset,
+            local_lang,
+            None,
             cancel,
-        )?;
-        if lookup.pairs.is_empty() {
+        )
+    }
+
+    fn search_ehentai_for_book(
+        &self,
+        book: &UnmatchedBookRow,
+        prof: &ResolvedBookQuery,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+        let cover_fp = self.cover_fingerprint_for_book(book);
+        self.search_ehentai_internal(
+            &prof.title,
+            &book.cover_sha1,
+            book.page_count,
+            &prof.artists,
+            &prof.language_badge,
+            cover_fp.as_ref(),
+            cancel,
+        )
+    }
+
+    fn search_cover_rescue(
+        &self,
+        book: &UnmatchedBookRow,
+        prof: &ResolvedBookQuery,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+        if self.cfg.saucenao_api_key.is_none() {
             return Ok(Vec::new());
         }
-        let mut list = fetch_ehentai_gdata(agent, &lookup.pairs, self.cfg.interval_preset, cancel)?;
-        let local_norm = normalize_title(title);
-        let score_ctx = MatchContext {
-            local_title_norm: &local_norm,
-            local_pages,
-            local_artists: artists,
-            local_lang,
-            hash_matched: lookup.hash_matched,
+        let Some(cover_path) = self.cover_path_for_book(book) else {
+            return Ok(Vec::new());
         };
-        for item in &mut list {
-            item.confidence = score_candidate_detailed(item, &score_ctx);
-        }
-        list.sort_by_key(|a| std::cmp::Reverse(a.confidence));
-        list.truncate(3);
-        Ok(list)
+        let agent = self.get_agent()?;
+        let aliases = self.snapshot_aliases();
+        search_by_cover_saucenao_with_agent(
+            agent,
+            &cover_path,
+            book.page_count,
+            &prof.language_badge,
+            Some(&aliases),
+            self.cfg,
+            cancel,
+        )
+    }
+
+    fn learn_aliases_from_match(&self, local_artists: &[String], matched: &FetchedMetadata) {
+        let mut guard = self.aliases.write().unwrap_or_else(|e| e.into_inner());
+        guard.record_match_aliases(local_artists, &matched.tags);
     }
 
     fn supports_ehentai_gdata_batching(&self) -> bool {
@@ -203,7 +338,62 @@ impl BatchMetadataProvider for LiveMetadataProvider<'_> {
             Err(e) => return map_gdata_window_error(discovered.per_book_links, &e),
         };
 
-        score_window_candidates(books, discovered.per_book_links, &by_url)
+        score_window_candidates(
+            agent,
+            self.thumbs_dir.as_deref(),
+            books,
+            discovered.per_book_links,
+            &by_url,
+            cancel,
+        )
+    }
+}
+
+impl LiveMetadataProvider<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn search_ehentai_internal(
+        &self,
+        title: &str,
+        cover_sha1: &str,
+        local_pages: u32,
+        artists: &[String],
+        local_lang: &str,
+        local_cover: Option<&CoverFingerprint>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+        let agent = self.get_agent()?;
+        let lookup = lookup_ehentai_links_with_agent(
+            agent,
+            title,
+            cover_sha1,
+            artists,
+            self.cfg.interval_preset,
+            cancel,
+        )?;
+        if lookup.pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut list = fetch_ehentai_gdata(agent, &lookup.pairs, self.cfg.interval_preset, cancel)?;
+        let local_norm = normalize_title(title);
+        let score_ctx = MatchContext {
+            local_title_norm: &local_norm,
+            local_pages,
+            local_artists: artists,
+            local_lang,
+            hash_matched: lookup.hash_matched,
+        };
+        for item in &mut list {
+            item.confidence = score_candidate_detailed(item, &score_ctx);
+        }
+        if let Some(fp) = local_cover
+            && !lookup.hash_matched
+            && !list.iter().any(|c| c.confidence >= 78)
+        {
+            verify_candidates_visually(agent, fp, &mut list, local_pages, local_lang, cancel);
+        }
+        sort_candidates_prefer_hanzi(&mut list, local_lang);
+        list.truncate(3);
+        Ok(list)
     }
 }
 
@@ -273,9 +463,12 @@ fn map_gdata_window_error(
 }
 
 fn score_window_candidates(
+    agent: &ureq::Agent,
+    thumbs_dir: Option<&std::path::Path>,
     books: &[(UnmatchedBookRow, ResolvedBookQuery)],
     per_book_links: Vec<Result<EhLinkLookup, MetadataError>>,
     by_url: &HashMap<String, FetchedMetadata>,
+    cancel: Option<&AtomicBool>,
 ) -> Vec<Result<Vec<FetchedMetadata>, MetadataError>> {
     books
         .iter()
@@ -301,7 +494,22 @@ fn score_window_candidates(
                     m
                 })
                 .collect();
-            cands.sort_by_key(|a| std::cmp::Reverse(a.confidence));
+            if !lookup.hash_matched
+                && !cands.iter().any(|c| c.confidence >= 78)
+                && let Some(dir) = thumbs_dir
+                && !book.thumb_rel_path.trim().is_empty()
+                && let Some(fp) = CoverFingerprint::from_file(&dir.join(&book.thumb_rel_path))
+            {
+                verify_candidates_visually(
+                    agent,
+                    &fp,
+                    &mut cands,
+                    book.page_count,
+                    &prof.language_badge,
+                    cancel,
+                );
+            }
+            sort_candidates_prefer_hanzi(&mut cands, &prof.language_badge);
             cands.truncate(3);
             Ok(cands)
         })

@@ -1,6 +1,6 @@
 // 4-Tab Streamlined Settings Overlay (54px centered header, 60px centered footer).
 
-import { Tokens, LibraryRootItem, CustomSourceItem } from "tokens.slint";
+import { Tokens, LibraryRootItem, CustomSourceItem, FontFamilyItem } from "tokens.slint";
 import { CloseButton, OptionPill, ConfirmDiscardDialog } from "components.slint";
 import { SettingsTabLibrary } from "settings/tab_library.slint";
 import { SettingsTabAppearance } from "settings/tab_appearance.slint";
@@ -75,6 +75,11 @@ export component SettingsOverlay inherits Rectangle {
     in-out property <int> cover-fit: 0;
     in-out property <int> default-sort-order: 0;
     in-out property <int> title-display-mode: 0;
+    in-out property <string> ui-font-family: "Microsoft JhengHei";
+    in-out property <int> ui-font-scale: 1;
+    in property <[FontFamilyItem]> font-list;
+    in-out property <string> font-search-query: "";
+    in property <int> total-font-count: 0;
     in-out property <int> thumb-quality: 1;
     in property <string> thumb-cache-stats-text: "";
     in property <bool> is-rebuilding-thumbs: false;
@@ -96,6 +101,7 @@ export component SettingsOverlay inherits Rectangle {
     // Tab 3
     in property <[CustomSourceItem]> custom-sources;
     in-out property <string> nhentai-api-key;
+    in-out property <string> saucenao-api-key;
     in-out property <string> offline-db-path;
     in-out property <string> eh-translation-path;
     in-out property <int> proxy-mode: 0;
@@ -145,6 +151,7 @@ export component SettingsOverlay inherits Rectangle {
     callback cancel-data-dir-change();
     callback open-data-dir();
     callback open-batch-log();
+    callback font-search-changed(string);
     callback toggle-rebuild-thumbs();
     callback cleanup-orphan-thumbs();
     callback browse-offline-db();
@@ -272,10 +279,17 @@ export component SettingsOverlay inherits Rectangle {
                             cover-fit <=> root.cover-fit;
                             default-sort-order <=> root.default-sort-order;
                             title-display-mode <=> root.title-display-mode;
+                            ui-font-family <=> root.ui-font-family;
+                            ui-font-scale <=> root.ui-font-scale;
+                            renderer-backend <=> root.renderer-backend;
+                            font-list: root.font-list;
+                            font-search-query <=> root.font-search-query;
+                            total-font-count: root.total-font-count;
                             thumb-quality <=> root.thumb-quality;
                             thumb-cache-stats-text: root.thumb-cache-stats-text;
                             is-rebuilding-thumbs: root.is-rebuilding-thumbs;
                             thumb-rebuild-status-text: root.thumb-rebuild-status-text;
+                            font-search-changed(q) => { root.font-search-changed(q); }
                             toggle-rebuild-thumbs => { root.toggle-rebuild-thumbs(); }
                             cleanup-orphan-thumbs => { root.cleanup-orphan-thumbs(); }
                         }
@@ -297,6 +311,7 @@ export component SettingsOverlay inherits Rectangle {
                         if root.active-tab == 3 : SettingsTabMetadata {
                             custom-sources: root.custom-sources;
                             nhentai-api-key <=> root.nhentai-api-key;
+                            saucenao-api-key <=> root.saucenao-api-key;
                             offline-db-path <=> root.offline-db-path;
                             eh-translation-path <=> root.eh-translation-path;
                             proxy-mode <=> root.proxy-mode;

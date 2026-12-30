@@ -16,6 +16,7 @@ pub fn run_headless_batch_match(
 ) -> anyhow::Result<()> {
     let data_dir = resolve_data_dir();
     let db_path = data_dir.join("doujinvault.sqlite");
+    let thumbs_dir = data_dir.join("thumbs");
     let log_path = data_dir.join("batch_match.log");
     let mut db = Database::open(&db_path)?;
     let settings = db.load_settings()?;
@@ -28,7 +29,8 @@ pub fn run_headless_batch_match(
         settings.proxy_mode,
         &settings.proxy_url,
         settings.batch_interval_preset,
-    );
+    )
+    .with_saucenao_api_key(&settings.saucenao_api_key);
     let mut targets = if retry_not_found {
         db.list_nh_not_found_books()?
     } else {
@@ -39,7 +41,7 @@ pub fn run_headless_batch_match(
     }
 
     let aliases = db.learn_artist_aliases().unwrap_or_default();
-    let provider = LiveMetadataProvider::with_aliases(&cfg, aliases);
+    let provider = LiveMetadataProvider::with_aliases(&cfg, aliases).with_thumbs_dir(thumbs_dir);
     let run_opts = BatchRunOptions {
         auto_fallback_ehentai: settings.auto_fallback_ehentai,
     };

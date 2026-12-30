@@ -21,8 +21,11 @@ pub use provider::{BatchMetadataProvider, LiveMetadataProvider};
 pub use runner::{run_online_batch_match, run_online_batch_match_with_options};
 
 use crate::db::UnmatchedBookRow;
-use crate::metadata::filename_parser::{normalize_title, parse_doujin_filename};
+use crate::metadata::filename_parser::{
+    infer_artists_from_parent_dir, looks_like_date_token, normalize_title, parse_doujin_filename,
+};
 use std::collections::HashSet;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchMode {
@@ -168,30 +171,44 @@ pub struct ResolvedBookQuery {
     pub language_badge: String,
 }
 
-/// Recover clean title, artist/group list, and language badge from `raw_filename` if present,
-/// fixing previously scanned rows whose titles were damaged by older bracket stripping.
+/// Recover clean title, artist/group list, and language badge from `raw_filename` and
+/// parent folder name when available, fixing previously scanned rows whose titles were
+/// damaged by older bracket stripping or missing `[Artist]` headers.
 pub fn resolve_book_search_profile(book: &UnmatchedBookRow) -> ResolvedBookQuery {
     let mut title = book.title.clone();
-    let mut artists = book.artists.clone();
+    let mut artists: Vec<String> = book
+        .artists
+        .iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty() && !looks_like_date_token(a))
+        .collect();
     let mut language_badge = book.language_badge.clone();
+    let mut seen: HashSet<String> = artists.iter().map(|a| a.to_ascii_lowercase()).collect();
 
     if !book.raw_filename.trim().is_empty() {
         let parsed = parse_doujin_filename(&book.raw_filename);
         if !parsed.title.trim().is_empty() {
             title = parsed.title;
         }
-        let mut seen: HashSet<String> = artists
-            .iter()
-            .map(|a| a.trim().to_ascii_lowercase())
-            .collect();
         for a in parsed.artists.into_iter().chain(parsed.group) {
             let trimmed = a.trim().to_string();
-            if !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase()) {
+            if !trimmed.is_empty()
+                && !looks_like_date_token(&trimmed)
+                && seen.insert(trimmed.to_ascii_lowercase())
+            {
                 artists.push(trimmed);
             }
         }
         if language_badge.is_empty() && !parsed.language_badge.is_empty() {
             language_badge = parsed.language_badge;
+        }
+    }
+
+    if !book.file_path.trim().is_empty() {
+        for folder_artist in infer_artists_from_parent_dir(Path::new(&book.file_path)) {
+            if seen.insert(folder_artist.to_ascii_lowercase()) {
+                artists.push(folder_artist);
+            }
         }
     }
 

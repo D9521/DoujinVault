@@ -403,3 +403,264 @@ fn sanitizes_nhentai_hyphens_builds_artist_page_queries_and_blocks_false_positiv
         "censored symbol variant should match cleanly: {s_censored}"
     );
 }
+
+#[test]
+fn handles_messy_filenames_cjk_digits_digit_boundaries_kanji_variants_and_hanzi_priority() {
+    use crate::metadata::filename_parser::{infer_artists_from_parent_dir, parse_doujin_filename};
+    use std::path::Path;
+
+    // 1. Trailing `v2` no longer blocks peeling `(C100)` / `[satoritokoishi汉化]` / `[个人重嵌]`
+    let p_kanojo = parse_doujin_filename(
+        "[乱視と君と。 (santa)] 彼女催眠 1 (C100) [satoritokoishi汉化] [个人重嵌] v2.cbz",
+    );
+    assert_eq!(p_kanojo.title, "彼女催眠 1");
+    assert_eq!(p_kanojo.artists, vec!["santa"]);
+    assert_eq!(p_kanojo.group.as_deref(), Some("乱視と君と。"));
+
+    // 2. Truncated unclosed trailing bracket `(紅` no longer blocks peeling `(東方Project)`
+    let p_trunc = parse_doujin_filename(
+        "[ナギヤマスギ (那岐山)] 東方陵辱29 でっち上げ記事で恨みを買い監禁された文 (東方Project) (紅.cbz",
+    );
+    assert_eq!(
+        p_trunc.title,
+        "東方陵辱29 でっち上げ記事で恨みを買い監禁された文"
+    );
+
+    // 3. Leading bare date `19.12 ` and post-artist magazine `(COMIC失楽天 ...)`
+    let p_date = parse_doujin_filename(
+        "19.12 (C97) [ヒツジ企画 (むねしろ)] イモウトハメスオーク [原来如此万能事务所汉化组].cbz",
+    );
+    assert_eq!(p_date.title, "イモウトハメスオーク");
+    assert_eq!(p_date.artists, vec!["むねしろ"]);
+
+    let p_mag = parse_doujin_filename(
+        "[もんぷち] (COMIC失楽天 2017年05月号) 暇つぶしシましょ！ [MJK-17-Z576] [無邪気漢化組].cbz",
+    );
+    assert_eq!(p_mag.title, "暇つぶしシましょ！");
+
+    // 4. Parent folder artist inference ignores generic roots but extracts author folders
+    assert!(infer_artists_from_parent_dir(Path::new(r"H:\二次元\adult_manga\book.cbz")).is_empty());
+    let folder_artists = infer_artists_from_parent_dir(Path::new(
+        r"H:\二次元\adult_manga\乱視と君と。 (santa)\book.cbz",
+    ));
+    assert!(folder_artists.iter().any(|a| a == "santa"));
+    assert!(folder_artists.iter().any(|a| a == "乱視と君と。"));
+
+    // 5. CJK<->ASCII spacing fixes nhentai search tokenization (`東方陵辱14` -> `東方陵辱 14`)
+    assert_eq!(sanitize_nhentai_text_query("東方陵辱14"), "東方陵辱 14");
+    assert_eq!(sanitize_nhentai_text_query("東方陵辱16"), "東方陵辱 16");
+
+    // 6. Digit-boundary guard prevents `東方陵辱4` from falsely matching `東方陵辱42`
+    let wrong_vol42 = FetchedMetadata {
+        title: "[Nagiyamasugi (Nagiyama)] Touhou Ryoujoku 42 Reimu [English]".to_string(),
+        title_jp: "[ナギヤマスギ (那岐山)] 東方陵辱42 霊夢".to_string(),
+        page_count: 18,
+        cover_url: String::new(),
+        source_url: "https://nhentai.net/g/551957/".to_string(),
+        source_name: "nhentai".to_string(),
+        language_badge: "英".to_string(),
+        confidence: 0,
+        tags: Vec::new(),
+    };
+    let s_vol4_vs_42 = score_candidate_detailed(
+        &wrong_vol42,
+        &MatchContext {
+            local_title_norm: &normalize_title("東方陵辱4"),
+            local_pages: 18,
+            local_artists: &["那岐山".to_string()],
+            local_lang: "中",
+            hash_matched: false,
+        },
+    );
+    assert!(
+        s_vol4_vs_42 <= 45,
+        "vol 4 must never match vol 42, got {s_vol4_vs_42}"
+    );
+
+    // 7. Volume-1 equivalence (`彼女催眠 1` matches `#519736` `[乱視と君と。 (santa)] 彼女催眠`)
+    // AND Hanzi/Chinese candidate beats English-only candidate!
+    let kanojo_en = FetchedMetadata {
+        title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin [English]".to_string(),
+        title_jp: String::new(),
+        page_count: 48,
+        cover_url: String::new(),
+        source_url: "https://nhentai.net/g/519730/".to_string(),
+        source_name: "nhentai".to_string(),
+        language_badge: "英".to_string(),
+        confidence: 92,
+        tags: Vec::new(),
+    };
+    let mut kanojo_zh = FetchedMetadata {
+        title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin [Chinese] [Digital]".to_string(),
+        title_jp: "[乱視と君と。 (santa)] 彼女催眠 [中国翻訳] [DL版]".to_string(),
+        page_count: 48,
+        cover_url: String::new(),
+        source_url: "https://nhentai.net/g/519736/".to_string(),
+        source_name: "nhentai".to_string(),
+        language_badge: "中".to_string(),
+        confidence: 0,
+        tags: Vec::new(),
+    };
+    kanojo_zh.confidence = score_candidate_detailed(
+        &kanojo_zh,
+        &MatchContext {
+            local_title_norm: &normalize_title(&p_kanojo.title),
+            local_pages: 48,
+            local_artists: &p_kanojo.artists,
+            local_lang: "中",
+            hash_matched: false,
+        },
+    );
+    assert!(
+        kanojo_zh.confidence >= 95,
+        "vol-1 Hanzi match should score >= 95, got {}",
+        kanojo_zh.confidence
+    );
+    assert!(candidate_has_hanzi(&kanojo_zh));
+    assert!(!candidate_has_hanzi(&kanojo_en));
+
+    let mut pair = vec![
+        FetchedMetadata {
+            confidence: 90,
+            ..kanojo_en
+        },
+        FetchedMetadata {
+            confidence: 88,
+            ..kanojo_zh.clone()
+        },
+    ];
+    sort_candidates_prefer_hanzi(&mut pair, "");
+    assert_eq!(
+        pair[0].source_url, "https://nhentai.net/g/519736/",
+        "Hanzi-titled candidate must win tie-break over English-only"
+    );
+
+    // 8. Traditional/Shinjitai Kanji variant folding (`絕頂❤ミキちゃん` matches `絶頂❤ミキちゃん`)
+    let trad_cand = FetchedMetadata {
+        title: "Zecchou Miki-chan".to_string(),
+        title_jp: "[きょくちょ] 絶頂❤ミキちゃん".to_string(),
+        page_count: 6,
+        cover_url: String::new(),
+        source_url: "https://nhentai.net/g/260000/".to_string(),
+        source_name: "nhentai".to_string(),
+        language_badge: "中".to_string(),
+        confidence: 0,
+        tags: Vec::new(),
+    };
+    let s_trad = score_candidate_detailed(
+        &trad_cand,
+        &MatchContext {
+            local_title_norm: &normalize_title("絕頂❤ミキちゃん"),
+            local_pages: 6,
+            local_artists: &["きょくちょ".to_string()],
+            local_lang: "中",
+            hash_matched: false,
+        },
+    );
+    assert!(
+        s_trad >= 95,
+        "Traditional/Japanese Kanji variants should match cleanly, got {s_trad}"
+    );
+}
+
+#[test]
+fn sort_candidates_prefer_hanzi_maintains_strict_total_order_under_cycle_and_stress_inputs() {
+    let make_cand = |id: u32, title_jp: &str, lang: &str, confidence: u8| FetchedMetadata {
+        title: format!("English Title {id}"),
+        title_jp: title_jp.to_string(),
+        page_count: 32,
+        cover_url: String::new(),
+        source_url: format!("https://nhentai.net/g/{id}/"),
+        source_name: "nhentai".to_string(),
+        language_badge: lang.to_string(),
+        confidence,
+        tags: Vec::new(),
+    };
+
+    // 1. All 6 permutations of triples that previously violated transitivity under `abs_diff <= 4`
+    let cycle_triples = [
+        [
+            make_cand(1, "", "英", 90),
+            make_cand(2, "漢字標題A", "日", 88),
+            make_cand(3, "漢字標題B", "中", 85),
+        ],
+        [
+            make_cand(10, "", "英", 90),
+            make_cand(11, "", "中", 88),
+            make_cand(12, "漢字標題C", "英", 85),
+        ],
+    ];
+    let perms: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for base in &cycle_triples {
+        let mut expected_order: Option<Vec<String>> = None;
+        for perm in perms {
+            let mut list = vec![
+                base[perm[0]].clone(),
+                base[perm[1]].clone(),
+                base[perm[2]].clone(),
+            ];
+            sort_candidates_prefer_hanzi(&mut list, "中");
+            let urls: Vec<String> = list.iter().map(|c| c.source_url.clone()).collect();
+            if let Some(ref exp) = expected_order {
+                assert_eq!(&urls, exp, "sorting order must be permutation-independent");
+            } else {
+                expected_order = Some(urls);
+            }
+        }
+    }
+
+    // 2. Verify Hanzi + Chinese preference while preserving large confidence gap dominance
+    let mut mixed = vec![
+        make_cand(101, "", "英", 90),
+        make_cand(102, "彼女催眠", "日", 88),
+        make_cand(103, "彼女催眠 [中国翻訳]", "中", 88),
+        make_cand(104, "", "英", 99),
+    ];
+    sort_candidates_prefer_hanzi(&mut mixed, "中");
+    assert_eq!(mixed[0].source_url, "https://nhentai.net/g/104/");
+    assert_eq!(mixed[1].source_url, "https://nhentai.net/g/103/");
+    assert_eq!(mixed[2].source_url, "https://nhentai.net/g/102/");
+    assert_eq!(mixed[3].source_url, "https://nhentai.net/g/101/");
+
+    // 3. Stress test 36 candidates (triggers driftsort partitioning) across multiple orders & locales
+    let langs = ["中", "日", "英", ""];
+    let mut stress: Vec<FetchedMetadata> = (0u32..36)
+        .map(|i| {
+            let has_hz = i % 2 == 0;
+            let title_jp = if has_hz { "漢字作品標題" } else { "" };
+            let lang = langs[(i as usize) % langs.len()];
+            let conf = 70u8 + ((i * 7) % 31) as u8;
+            make_cand(1000 + i, title_jp, lang, conf)
+        })
+        .collect();
+
+    for local_lang in ["", "中", "日"] {
+        let mut forward = stress.clone();
+        sort_candidates_prefer_hanzi(&mut forward, local_lang);
+
+        let mut reversed = stress.clone();
+        reversed.reverse();
+        sort_candidates_prefer_hanzi(&mut reversed, local_lang);
+
+        let mut rotated = stress.clone();
+        rotated.rotate_left(13);
+        sort_candidates_prefer_hanzi(&mut rotated, local_lang);
+
+        // Top candidate must be identical across input orderings and never panic
+        assert_eq!(forward[0].confidence, reversed[0].confidence);
+        assert_eq!(forward[0].confidence, rotated[0].confidence);
+        assert!(candidate_has_hanzi(&forward[0]));
+    }
+    // Also exercise empty and single-element edge cases
+    let mut empty: Vec<FetchedMetadata> = Vec::new();
+    sort_candidates_prefer_hanzi(&mut empty, "中");
+    let mut single = vec![stress.remove(0)];
+    sort_candidates_prefer_hanzi(&mut single, "中");
+}

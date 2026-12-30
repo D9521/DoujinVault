@@ -1,18 +1,26 @@
 // Settings Tab 1: 外觀與畫質
 
-import { Tokens } from "../tokens.slint";
+import { Tokens, FontFamilyItem } from "../tokens.slint";
 import { OptionPill, SettingRow } from "../components.slint";
+import { ListView } from "std-widgets.slint";
 
 export component SettingsTabAppearance inherits VerticalLayout {
     in-out property <int> card-density: 1;
     in-out property <int> cover-fit: 0;
     in-out property <int> default-sort-order: 0;
     in-out property <int> title-display-mode: 0;
+    in-out property <string> ui-font-family: "Microsoft JhengHei";
+    in-out property <int> ui-font-scale: 1;
+    in-out property <int> renderer-backend: 0;
+    in property <[FontFamilyItem]> font-list;
+    in-out property <string> font-search-query: "";
+    in property <int> total-font-count: 0;
     in-out property <int> thumb-quality: 1;
     in property <string> thumb-cache-stats-text: "";
     in property <bool> is-rebuilding-thumbs: false;
     in property <string> thumb-rebuild-status-text: "";
 
+    callback font-search-changed(string);
     callback toggle-rebuild-thumbs();
     callback cleanup-orphan-thumbs();
 
@@ -57,6 +65,338 @@ export component SettingsTabAppearance inherits VerticalLayout {
         OptionPill { label: "頁數"; active: root.default-sort-order == 2; clicked => { root.default-sort-order = 2; } }
         OptionPill { label: "評分"; active: root.default-sort-order == 3; clicked => { root.default-sort-order = 3; } }
         OptionPill { label: "最近閱讀"; active: root.default-sort-order == 4; clicked => { root.default-sort-order = 4; } }
+    }
+
+    Rectangle { height: 1px; background: Tokens.border; }
+
+    VerticalLayout {
+        property <float> preview-scale: root.ui-font-scale == 0 ? 0.92
+            : (root.ui-font-scale == 2 ? 1.10
+            : (root.ui-font-scale == 3 ? 1.20 : 1.0));
+        spacing: 10px;
+        Text {
+            text: "介面字體與字體渲染";
+            color: Tokens.text-primary;
+            font-family: Tokens.font-family;
+            font-size: 14.5px;
+            font-weight: 700;
+        }
+
+        Rectangle {
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-md;
+            border-width: 1px;
+            border-color: Tokens.border;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+
+                // Selected font summary + quick reset actions (34px row matching OptionPill height)
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+
+                        Text {
+                            text: "目前字體：";
+                            color: Tokens.text-muted;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.ui-font-family == ""
+                                ? "跟隨系統預設"
+                                : root.ui-font-family;
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        OptionPill {
+                            label: "系統預設";
+                            active: root.ui-font-family == "";
+                            clicked => { root.ui-font-family = ""; }
+                        }
+                        OptionPill {
+                            label: "恢復預設字體";
+                            active: false;
+                            clicked => { root.ui-font-family = "Microsoft JhengHei"; }
+                        }
+                    }
+                }
+
+                // Instant search filter + matched font count badge
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        background: Tokens.bg-surface;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: font-search-in.has-focus ? Tokens.accent : Tokens.border;
+
+                        if root.font-search-query == "" : Text {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            text: "搜尋系統已安裝字體（如 sarasa、更紗、maple、yahei、思源...）";
+                            color: Tokens.text-muted;
+                            font-family: Tokens.font-family;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        font-search-in := TextInput {
+                            x: 10px;
+                            width: parent.width - (root.font-search-query != "" ? 42px : 20px);
+                            height: parent.height;
+                            text <=> root.font-search-query;
+                            color: Tokens.text-primary;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-sm;
+                            vertical-alignment: center;
+                            edited => { root.font-search-changed(self.text); }
+                        }
+
+                        if root.font-search-query != "" : Rectangle {
+                            x: parent.width - 31px;
+                            y: 5px;
+                            width: 26px;
+                            height: 26px;
+                            border-radius: Tokens.radius-sm;
+                            background: clear-ta.has-hover ? Tokens.bg-hover : transparent;
+
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: "×";
+                                color: Tokens.text-secondary;
+                                font-family: Tokens.font-family;
+                                font-size: 15px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            clear-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.font-search-query = "";
+                                    root.font-search-changed("");
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        background: Tokens.bg-surface;
+                        border-radius: Tokens.radius-sm;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text {
+                                text: root.font-search-query == ""
+                                    ? ("共 " + root.total-font-count + " 款")
+                                    : (root.font-list.length + " / " + root.total-font-count);
+                                color: Tokens.text-secondary;
+                                font-family: Tokens.font-family;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Scrollable system & user installed font list
+                Rectangle {
+                    height: 212px;
+                    background: Tokens.bg-window;
+                    border-radius: Tokens.radius-sm;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    clip: true;
+
+                    if root.font-list.length == 0 : Text {
+                        width: 100%;
+                        height: 100%;
+                        text: root.total-font-count == 0
+                            ? "正在讀取系統已安裝字體..."
+                            : "找不到符合「" + root.font-search-query + "」的系統字體";
+                        color: Tokens.text-muted;
+                        font-family: Tokens.font-family;
+                        font-size: Tokens.font-sm;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    if root.font-list.length > 0 : ListView {
+                        width: 100%;
+                        height: 100%;
+
+                        for item in root.font-list : Rectangle {
+                            property <bool> is-selected: root.ui-font-family == item.family;
+
+                            height: 38px;
+                            background: is-selected
+                                ? Tokens.accent-soft
+                                : (row-ta.has-hover ? Tokens.bg-hover : transparent);
+
+                            Rectangle {
+                                x: 4px;
+                                y: 8px;
+                                width: 3px;
+                                height: 22px;
+                                border-radius: 2px;
+                                background: is-selected ? Tokens.accent : transparent;
+                            }
+
+                            VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 20px;
+                                alignment: center;
+
+                                HorizontalLayout {
+                                    height: 24px;
+                                    spacing: 10px;
+                                    alignment: space-between;
+
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 8px;
+
+                                        Text {
+                                            text: item.family;
+                                            color: is-selected ? Tokens.text-primary : Tokens.text-secondary;
+                                            font-family: Tokens.font-family;
+                                            font-size: 13px;
+                                            font-weight: is-selected ? 700 : 500;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+
+                                        if item.localized-name != "" : Text {
+                                            text: item.localized-name;
+                                            color: Tokens.text-muted;
+                                            font-family: Tokens.font-family;
+                                            font-size: 12px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        Text {
+                                            text: "漢字 かな Abc";
+                                            color: is-selected ? Tokens.text-primary : Tokens.text-muted;
+                                            font-family: item.family;
+                                            font-size: 13px;
+                                            vertical-alignment: center;
+                                        }
+
+                                        if is-selected : Text {
+                                            text: "✓";
+                                            color: Tokens.accent;
+                                            font-family: Tokens.font-family;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                y: parent.height - 1px;
+                                width: 100%;
+                                height: 1px;
+                                background: #FFFFFF08;
+                            }
+
+                            row-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.ui-font-family = item.family; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingRow {
+            label: "字體大小縮放";
+            label-width: 126px;
+            OptionPill { label: "緊湊 92%"; active: root.ui-font-scale == 0; clicked => { root.ui-font-scale = 0; } }
+            OptionPill { label: "標準 100%"; active: root.ui-font-scale == 1; clicked => { root.ui-font-scale = 1; } }
+            OptionPill { label: "舒適 110%"; active: root.ui-font-scale == 2; clicked => { root.ui-font-scale = 2; } }
+            OptionPill { label: "大字 120%"; active: root.ui-font-scale == 3; clicked => { root.ui-font-scale = 3; } }
+        }
+
+        SettingRow {
+            label: "字體渲染引擎";
+            label-width: 126px;
+            OptionPill { label: "軟體銳利像素 (Software)"; active: root.renderer-backend == 0; clicked => { root.renderer-backend = 0; } }
+            OptionPill { label: "GPU 硬體平滑 (重啟生效)"; active: root.renderer-backend == 1; clicked => { root.renderer-backend = 1; } }
+        }
+
+        Rectangle {
+            background: Tokens.bg-input;
+            border-radius: Tokens.radius-md;
+            border-width: 1px;
+            border-color: Tokens.border;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                Text {
+                    text: "即時字體預覽 — "
+                        + (root.ui-font-family == "" ? "跟隨系統預設" : root.ui-font-family)
+                        + "（點擊右下角「儲存並套用」後立即套用至全介面）";
+                    color: Tokens.text-muted;
+                    font-family: Tokens.font-family;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "[乱視と君と。 (santa)] 彼女催眠 [中国翻訳] [DL版]";
+                    color: Tokens.text-primary;
+                    font-family: root.ui-font-family;
+                    font-size: 15.5px * preview-scale;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "繁體漢字 · 简体汉字 · ひらがな / カタカナ · English ABC abc 0123456789";
+                    color: Tokens.text-secondary;
+                    font-family: root.ui-font-family;
+                    font-size: 13px * preview-scale;
+                    wrap: word-wrap;
+                }
+            }
+        }
     }
 
     Rectangle { height: 1px; background: Tokens.border; }

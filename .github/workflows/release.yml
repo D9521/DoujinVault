@@ -39,7 +39,7 @@ jobs:
         id: package
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.2.0-manual" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.3.0-manual" }
           $stageDir = Join-Path $env:RUNNER_TEMP "doujinvault-stage"
           $distDir = Join-Path $PWD "dist"
           New-Item -ItemType Directory -Force -Path $stageDir, $distDir | Out-Null

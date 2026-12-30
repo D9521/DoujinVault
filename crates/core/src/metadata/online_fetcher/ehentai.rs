@@ -7,7 +7,8 @@ use super::http::{
 use super::parsers::{parse_ehentai_gdata_list_json, parse_ehentai_links_from_html};
 use super::parsers_custom::parse_custom_source_json;
 use super::query::{build_smart_queries, format_auth_header, percent_encode_query};
-use super::scoring::{score_candidate, score_candidate_detailed};
+use super::scoring::{score_candidate, score_candidate_detailed, sort_candidates_prefer_hanzi};
+use super::visual::{CoverFingerprint, verify_candidates_visually};
 use super::{EhLinkLookup, FetchedMetadata, MatchContext, OnlineFetchConfig};
 use crate::error::MetadataError;
 use crate::metadata::filename_parser::normalize_title;
@@ -39,6 +40,31 @@ pub fn search_ehentai_candidates_with_options(
     cfg: &OnlineFetchConfig,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+    search_ehentai_candidates_with_cover(
+        title,
+        cover_sha1,
+        local_pages,
+        artists,
+        local_lang,
+        None,
+        cfg,
+        cancel,
+    )
+}
+
+/// Cancel-aware E-Hentai candidate search with optional perceptual cover visual verification
+/// and Hanzi title prioritization.
+#[allow(clippy::too_many_arguments)]
+pub fn search_ehentai_candidates_with_cover(
+    title: &str,
+    cover_sha1: &str,
+    local_pages: u32,
+    artists: &[String],
+    local_lang: &str,
+    local_cover: Option<&CoverFingerprint>,
+    cfg: &OnlineFetchConfig,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<FetchedMetadata>, MetadataError> {
     let agent = build_agent(cfg)?;
     let lookup = lookup_ehentai_links_with_agent(
         &agent,
@@ -65,7 +91,13 @@ pub fn search_ehentai_candidates_with_options(
     for item in &mut list {
         item.confidence = score_candidate_detailed(item, &score_ctx);
     }
-    list.sort_by_key(|a| std::cmp::Reverse(a.confidence));
+    if let Some(fp) = local_cover
+        && !lookup.hash_matched
+        && !list.iter().any(|c| c.confidence >= 78)
+    {
+        verify_candidates_visually(&agent, fp, &mut list, local_pages, local_lang, cancel);
+    }
+    sort_candidates_prefer_hanzi(&mut list, local_lang);
     list.truncate(3);
     Ok(list)
 }

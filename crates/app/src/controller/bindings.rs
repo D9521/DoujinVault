@@ -668,6 +668,9 @@ fn bind_settings_callbacks(window: &MainWindow) {
             }
         });
     });
+    window.on_settings_font_search_changed(|query| {
+        with_user_controller(|ctrl| ctrl.filter_settings_fonts(&query));
+    });
     window.on_settings_toggle_rebuild_thumbs(|| {
         with_user_controller(|ctrl| ctrl.toggle_rebuild_thumbnails());
     });
