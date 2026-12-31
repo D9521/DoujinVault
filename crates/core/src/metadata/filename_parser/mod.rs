@@ -10,7 +10,8 @@ mod tokenizer;
 mod tests;
 
 pub(crate) use classifiers::{is_noise_or_flag_bracket, looks_like_date_token};
-pub(crate) use tokenizer::is_cjk;
+pub use tokenizer::split_artists as split_artist_names;
+pub(crate) use tokenizer::{is_cjk, to_halfwidth_ascii};
 
 use crate::archive::EmbeddedMeta;
 use crate::model::{TagInput, TagNamespace};
@@ -18,7 +19,7 @@ use classifiers::{classify_flag_tag, looks_like_event};
 use tokenizer::{
     BracketKind, RemainderSeg, assemble_body_title, dedup_tags, is_round_open, is_square_open,
     parse_circle_and_artists, peel_trailing_metadata, read_balanced_family, skip_ws,
-    strip_known_extension, to_halfwidth_ascii, tokenize_remainder,
+    strip_known_extension, tokenize_remainder,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

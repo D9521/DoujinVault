@@ -6,17 +6,20 @@ use super::http::{
 };
 use super::parsers::{parse_ehentai_gdata_list_json, parse_ehentai_links_from_html};
 use super::parsers_custom::parse_custom_source_json;
-use super::query::{build_smart_queries, format_auth_header, percent_encode_query};
-use super::scoring::{score_candidate, score_candidate_detailed, sort_candidates_prefer_hanzi};
+use super::query::{
+    build_smart_queries, format_auth_header, normalize_artists, percent_encode_query,
+};
+use super::rerank::{canonical_title_norm, rerank_candidates};
+use super::scoring::sort_candidates_prefer_hanzi;
 use super::visual::{CoverFingerprint, verify_candidates_visually};
 use super::{EhLinkLookup, FetchedMetadata, MatchContext, OnlineFetchConfig};
 use crate::error::MetadataError;
-use crate::metadata::filename_parser::normalize_title;
 use crate::model::{BatchIntervalPreset, CustomMetadataSource};
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
 const EH_GDATA_MAX_BATCH: usize = 25;
+const CUSTOM_INTERACTIVE_MAX_RESULTS: usize = 20;
 
 /// Built-in fallback: search E-Hentai via exact cover SHA-1 hash first (high confidence >= 75),
 /// then title search (`&f_sh=on&f_cats=0`), and hydrate complete tags via `api.e-hentai.org/api.php`.
@@ -65,12 +68,33 @@ pub fn search_ehentai_candidates_with_cover(
     cfg: &OnlineFetchConfig,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<FetchedMetadata>, MetadataError> {
+    let req = super::NhentaiSearchRequest {
+        title,
+        extra_titles: &[],
+        artists,
+        local_pages,
+        local_lang,
+        aliases: None,
+        local_cover,
+        hydrate_limit: 3,
+        max_results: 3,
+    };
+    search_ehentai_candidates_interactive(&req, cover_sha1, cfg, cancel)
+}
+
+/// Interactive single-book E-Hentai search returning all ranked candidates (up to 25).
+pub fn search_ehentai_candidates_interactive(
+    req: &super::NhentaiSearchRequest<'_>,
+    cover_sha1: &str,
+    cfg: &OnlineFetchConfig,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<FetchedMetadata>, MetadataError> {
     let agent = build_agent(cfg)?;
     let lookup = lookup_ehentai_links_with_agent(
         &agent,
-        title,
+        req.title,
         cover_sha1,
-        artists,
+        req.artists,
         cfg.interval_preset,
         cancel,
     )?;
@@ -79,26 +103,76 @@ pub fn search_ehentai_candidates_with_cover(
     }
 
     let mut list = fetch_ehentai_gdata(&agent, &lookup.pairs, cfg.interval_preset, cancel)?;
-    let local_norm = normalize_title(title);
+    let norm_artists = normalize_artists(req.artists);
+    let local_norm = canonical_title_norm(req.title);
     let score_ctx = MatchContext {
         local_title_norm: &local_norm,
-        local_pages,
-        local_artists: artists,
-        local_lang,
+        local_pages: req.local_pages,
+        local_artists: &norm_artists,
+        local_lang: req.local_lang,
         hash_matched: lookup.hash_matched,
     };
 
-    for item in &mut list {
-        item.confidence = score_candidate_detailed(item, &score_ctx);
-    }
-    if let Some(fp) = local_cover
+    rerank_candidates(&mut list, &score_ctx, req.extra_titles);
+    if let Some(fp) = req.local_cover
         && !lookup.hash_matched
-        && !list.iter().any(|c| c.confidence >= 78)
+        && !list.iter().any(|c| c.confidence >= 88)
     {
-        verify_candidates_visually(&agent, fp, &mut list, local_pages, local_lang, cancel);
+        verify_candidates_visually(
+            &agent,
+            fp,
+            &mut list,
+            req.local_pages,
+            req.local_lang,
+            cancel,
+        );
+        sort_candidates_prefer_hanzi(&mut list, req.local_lang);
     }
-    sort_candidates_prefer_hanzi(&mut list, local_lang);
-    list.truncate(3);
+    list.truncate(req.max_results.clamp(1, EH_GDATA_MAX_BATCH));
+    Ok(list)
+}
+
+/// Interactive inline keyword re-search on E-Hentai from inside the candidate picker modal.
+pub fn search_ehentai_by_keyword(
+    keyword: &str,
+    req: &super::NhentaiSearchRequest<'_>,
+    cfg: &OnlineFetchConfig,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<FetchedMetadata>, MetadataError> {
+    let trimmed = keyword.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let agent = build_agent(cfg)?;
+    let lookup = lookup_by_title_queries(&agent, &[trimmed], cfg.interval_preset, cancel, None)?;
+    if lookup.pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut list = fetch_ehentai_gdata(&agent, &lookup.pairs, cfg.interval_preset, cancel)?;
+    let norm_artists = normalize_artists(req.artists);
+    let local_norm = canonical_title_norm(trimmed);
+    let score_ctx = MatchContext {
+        local_title_norm: &local_norm,
+        local_pages: req.local_pages,
+        local_artists: &norm_artists,
+        local_lang: req.local_lang,
+        hash_matched: false,
+    };
+    rerank_candidates(&mut list, &score_ctx, req.extra_titles);
+    if let Some(fp) = req.local_cover
+        && !list.iter().any(|c| c.confidence >= 88)
+    {
+        verify_candidates_visually(
+            &agent,
+            fp,
+            &mut list,
+            req.local_pages,
+            req.local_lang,
+            cancel,
+        );
+        sort_candidates_prefer_hanzi(&mut list, req.local_lang);
+    }
+    list.truncate(req.max_results.clamp(1, EH_GDATA_MAX_BATCH));
     Ok(list)
 }
 
@@ -348,12 +422,17 @@ pub fn search_custom_source(
         .map_err(|e| MetadataError::Http(format!("第三方來源 [{}] 請求失敗: {e}", source.name)))?;
     let body = read_bounded_body(&mut resp, MAX_JSON_BODY_BYTES, "讀取第三方來源回應失敗")?;
 
-    let mut list = parse_custom_source_json(&body, &source.name, 3)?;
-    let local_norm = normalize_title(title);
-    for item in &mut list {
-        item.confidence = score_candidate(item, &local_norm, local_pages, artists);
-    }
-    list.sort_by_key(|a| std::cmp::Reverse(a.confidence));
-    list.truncate(3);
+    let mut list = parse_custom_source_json(&body, &source.name, CUSTOM_INTERACTIVE_MAX_RESULTS)?;
+    let norm_artists = normalize_artists(artists);
+    let local_norm = canonical_title_norm(title);
+    let score_ctx = MatchContext {
+        local_title_norm: &local_norm,
+        local_pages,
+        local_artists: &norm_artists,
+        local_lang: "",
+        hash_matched: false,
+    };
+    rerank_candidates(&mut list, &score_ctx, &[]);
+    list.truncate(CUSTOM_INTERACTIVE_MAX_RESULTS);
     Ok(list)
 }

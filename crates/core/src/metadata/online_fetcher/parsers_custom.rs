@@ -103,6 +103,7 @@ fn parse_custom_item(
         source_name: source_name.to_string(),
         language_badge,
         confidence: 50,
+        visual_verified: false,
         tags,
     })
 }

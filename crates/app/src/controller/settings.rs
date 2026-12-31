@@ -9,7 +9,6 @@ use crate::workers::ReaderCommand;
 use crate::{CustomSourceItem, FontFamilyItem, LibraryRootItem, MainWindow, Tokens};
 use doujinvault_core::db::Database;
 use doujinvault_core::metadata::eh_translation::load_eh_translation_file;
-use doujinvault_core::metadata::offline_db::run_offline_batch_match;
 use doujinvault_core::metadata::online_fetcher::{OnlineFetchConfig, test_network_connectivity};
 use doujinvault_core::metadata::proxy::{describe_system_proxy, validate_proxy_settings};
 use doujinvault_core::model::{
@@ -106,6 +105,7 @@ impl AppController {
         win.set_settings_lan_server_token(self.settings.lan_server_token.clone().into());
         self.sync_lan_status_to_ui(&win);
         self.sync_metadata_health_to_ui(&win);
+        self.sync_offline_db_status_to_ui(&win);
 
         if refresh_stats_async {
             self.refresh_thumb_cache_stats_async();
@@ -588,6 +588,10 @@ impl AppController {
         }
         win.set_reader_slideshow_secs(self.settings.clamped_slideshow_secs() as i32);
         self.sync_metadata_health_to_ui(win);
+        self.sync_offline_db_status_to_ui(win);
+        if self.detail_book_id.is_some() {
+            self.refresh_detail_source_count();
+        }
 
         self.reader
             .navigator
@@ -644,79 +648,6 @@ impl AppController {
                 self.refresh_sidebar();
             }
             Err(e) => self.show_toast(&format!("字典讀取失敗：{e}")),
-        }
-    }
-
-    pub(super) fn start_offline_batch_match(&mut self) {
-        if self.is_offline_matching {
-            self.show_toast("離線元數據秒配正在執行中，請稍候");
-            return;
-        }
-        let offline_path = self
-            .win
-            .upgrade()
-            .map(|w| w.get_settings_offline_db().to_string())
-            .unwrap_or_else(|| self.settings.offline_db_path.clone());
-        if offline_path.trim().is_empty() {
-            self.show_toast("請先選擇離線元資料庫 (api_dump.sqlite)");
-            return;
-        }
-        self.is_offline_matching = true;
-        let db_path = self.db_path.clone();
-        let dict = self.translation_dict.clone();
-        self.show_toast("正在背景執行離線元數據秒配...");
-
-        let spawn_res = std::thread::Builder::new()
-            .name("dv-offline-match".to_string())
-            .spawn(move || {
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                    Database::open(&db_path)
-                        .map_err(|e| {
-                            doujinvault_core::error::MetadataError::OfflineDb(e.to_string())
-                        })
-                        .and_then(|mut bg_db| {
-                            run_offline_batch_match(
-                                &mut bg_db,
-                                &PathBuf::from(&offline_path),
-                                dict.as_deref(),
-                            )
-                        })
-                }));
-                let _ = slint::invoke_from_event_loop(move || {
-                    with_controller(|ctrl| {
-                        ctrl.is_offline_matching = false;
-                        match outcome {
-                            Ok(Ok(sum)) => {
-                                let msg = format!(
-                                    "離線秒配完成：掃描 {} 本未匹配，成功補齊 {} 本",
-                                    sum.scanned_unmatched, sum.matched_count
-                                );
-                                ctrl.set_persistent_task_result(&msg, 1);
-                                ctrl.show_toast(&msg);
-                                ctrl.refresh_sidebar();
-                                ctrl.refresh_library();
-                            }
-                            Ok(Err(e)) => {
-                                let msg = format!("離線秒配失敗：{e}");
-                                ctrl.set_persistent_task_result(&msg, 2);
-                                ctrl.show_toast(&msg);
-                            }
-                            Err(payload) => {
-                                let msg = format!(
-                                    "離線秒配發生非預期異常（已寫入 crash.log）：{}",
-                                    format_panic_payload(payload.as_ref())
-                                );
-                                ctrl.set_persistent_task_result(&msg, 2);
-                                ctrl.show_toast(&msg);
-                            }
-                        }
-                    });
-                });
-            });
-
-        if let Err(e) = spawn_res {
-            self.is_offline_matching = false;
-            self.show_toast(&format!("無法啟動離線秒配執行緒：{e}"));
         }
     }
 

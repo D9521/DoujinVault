@@ -3,8 +3,8 @@
 
 use super::{render_window_frame, write_bmp_rgb};
 use crate::{
-    BookCardData, CollectionItem, FontFamilyItem, GridRowData, MainWindow, SmartCollectionItem,
-    TagChipData, Tokens, models, system_fonts, ui_helpers, workers,
+    BookCardData, CandidateItem, CollectionItem, FontFamilyItem, GridRowData, MainWindow,
+    SmartCollectionItem, TagChipData, Tokens, models, system_fonts, ui_helpers, workers,
 };
 use doujinvault_core::cache::DecodedImage;
 use doujinvault_core::model::{Tag, TagNamespace};
@@ -473,6 +473,7 @@ pub(super) fn export_readme_screenshots(
     ui.set_detail_imported_date("2026-12-30".into());
     ui.set_detail_has_content_tags(true);
     ui.set_detail_nh_not_found(false);
+    ui.set_detail_has_offline_db(true);
     ui.set_detail_has_prev_book(true);
     ui.set_detail_has_next_book(true);
     ui.set_detail_cover(models::decoded_to_slint_image(&make_art_cover(
@@ -487,6 +488,87 @@ pub(super) fn export_readme_screenshots(
     ui.set_detail_thumb_rows(slint::ModelRc::from(detail_thumbs));
     let detail_frame = render_window_frame(sw, 1280, 780);
     write_bmp_rgb(&out_dir.join("detail.bmp"), 1280, 780, &detail_frame);
+
+    // 2b. Expandable Candidate Picker Modal Screenshot (1280x780, 100% SFW)
+    ui.set_detail_show_candidates(true);
+    ui.set_detail_candidates_expanded(false);
+    ui.set_detail_candidate_source_label("離線庫 · E-Hentai".into());
+    ui.set_detail_candidate_search_query("放課後のスケッチブック".into());
+    ui.set_detail_candidates(slint::ModelRc::new(slint::VecModel::from(vec![
+        CandidateItem {
+            index: 0,
+            source_name: "離線 E-Hentai".into(),
+            confidence: 99,
+            language_badge: "中文".into(),
+            visual_verified: true,
+            tags_hydrated: true,
+            title: "[Hoshiyori Kobo (Aoi)] After-School Sketchbook [Chinese]".into(),
+            title_jp: "[星夜工房 (蒼井)] 放課後のスケッチブック [繁體中文]".into(),
+            page_count: 36,
+            source_url: "https://e-hentai.org/g/2984120/a7c91f4e20/".into(),
+            tag_preview: "原創 · 蒼井 · 星夜工房 · 水手服 · 全彩 · 設定畫集".into(),
+        },
+        CandidateItem {
+            index: 1,
+            source_name: "離線 E-Hentai".into(),
+            confidence: 91,
+            language_badge: "日文".into(),
+            visual_verified: true,
+            tags_hydrated: false,
+            title: "[Hoshiyori Kobo (Aoi)] After-School Sketchbook [Digital]".into(),
+            title_jp: "[星夜工房 (蒼井)] 放課後のスケッチブック [DL版]".into(),
+            page_count: 36,
+            source_url: "https://e-hentai.org/g/2971042/8e4b2c1a90/".into(),
+            tag_preview: "點選即可秒讀完整標籤並套用中文翻譯字典".into(),
+        },
+        CandidateItem {
+            index: 2,
+            source_name: "離線 E-Hentai".into(),
+            confidence: 78,
+            language_badge: "日文".into(),
+            visual_verified: false,
+            tags_hydrated: false,
+            title: "[Hoshiyori Kobo (Aoi)] After-School Sketchbook Vol.2".into(),
+            title_jp: "[星夜工房 (蒼井)] 放課後のスケッチブック 2".into(),
+            page_count: 42,
+            source_url: "https://e-hentai.org/g/3045198/5d2a7e1f33/".into(),
+            tag_preview: "點選即可秒讀完整標籤並套用中文翻譯字典".into(),
+        },
+        CandidateItem {
+            index: 3,
+            source_name: "離線 E-Hentai".into(),
+            confidence: 72,
+            language_badge: "英文".into(),
+            visual_verified: false,
+            tags_hydrated: false,
+            title: "[Hoshiyori Kobo (Aoi)] After-School Sketchbook [English]".into(),
+            title_jp: "[星夜工房 (蒼井)] 放課後のスケッチブック [英譯]".into(),
+            page_count: 36,
+            source_url: "https://e-hentai.org/g/2990112/1b9f4e2a65/".into(),
+            tag_preview: "點選即可秒讀完整標籤並套用中文翻譯字典".into(),
+        },
+        CandidateItem {
+            index: 4,
+            source_name: "離線 E-Hentai".into(),
+            confidence: 65,
+            language_badge: "日文".into(),
+            visual_verified: false,
+            tags_hydrated: false,
+            title: "[Hoshiyori Kobo] Sketchbook Illustration Collection".into(),
+            title_jp: "[星夜工房] スケッチブック総集編".into(),
+            page_count: 68,
+            source_url: "https://e-hentai.org/g/3102488/9f3c6a0e12/".into(),
+            tag_preview: "點選即可秒讀完整標籤並套用中文翻譯字典".into(),
+        },
+    ])));
+    let candidates_frame = render_window_frame(sw, 1280, 780);
+    write_bmp_rgb(
+        &out_dir.join("candidates.bmp"),
+        1280,
+        780,
+        &candidates_frame,
+    );
+    ui.set_detail_show_candidates(false);
 
     // 3. Reader View Screenshot (1280x780, Double-Page Manga Spread + Thumbnail Drawer)
     let left_art = make_art_cover(460, 680, palettes[1], 2);
@@ -556,6 +638,32 @@ pub(super) fn export_readme_screenshots(
         1280,
         780,
         &settings_frame,
+    );
+
+    // 5. Settings -> Metadata & Offline DB Fuzzy Engine Screenshot (1280x780)
+    ui.set_settings_active_tab(3);
+    ui.set_settings_offline_db(r"D:\Archive\E-Hentai\api_dump.sqlite".into());
+    ui.set_settings_meta_health_offline("離線庫可用（2,564,325 筆）".into());
+    ui.set_settings_meta_health_offline_ok(true);
+    ui.set_settings_offline_index_ready(true);
+    ui.set_settings_offline_index_status("已就緒 · 2,564,325 筆（本地 FTS5 模糊索引）".into());
+    ui.set_settings_is_building_offline_index(false);
+    ui.set_settings_is_offline_matching(false);
+    ui.set_settings_offline_task_status(
+        "離線批量秒配完成：命中 176 本（封面 SHA-1 124 / 標題 50 / 模糊 2）".into(),
+    );
+    let _ = render_window_frame(sw, 1280, 780);
+    sw.dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(760.0, 360.0),
+        delta_x: 0.0,
+        delta_y: -480.0,
+    });
+    let offline_frame = render_window_frame(sw, 1280, 780);
+    write_bmp_rgb(
+        &out_dir.join("settings_offline.bmp"),
+        1280,
+        780,
+        &offline_frame,
     );
     ui.set_show_settings(false);
 }

@@ -203,3 +203,100 @@ fn rebuild_thumbnails_upgrades_resolution_and_cleanup_removes_orphans() {
     assert!(!orphan_file.exists());
     assert!(thumb_path.is_file());
 }
+
+#[test]
+fn scanner_excludes_thumbnail_cache_dirs_prunes_stale_rows_and_preserves_real_thumb_manga() {
+    use doujinvault_core::db::NewBookRecord;
+    use doujinvault_core::model::MetadataStatus;
+
+    let tmp = TempDir::new().unwrap();
+    let lib_dir = tmp.path().join("adult_manga");
+    let thumbs_dir = tmp.path().join("app_thumbs");
+    std::fs::create_dir_all(&lib_dir).unwrap();
+
+    let img = make_solid_png(120, 160, [200, 100, 120, 255]);
+
+    // 1. LANraragi-style sharded thumbnail cache: `thumb/0a/<40-hex-sha1>.jpg` & `thumb/ff/<sha1>.webp`
+    let shard_0a = lib_dir.join("thumb").join("0a");
+    let shard_ff = lib_dir.join("thumb").join("ff");
+    std::fs::create_dir_all(&shard_0a).unwrap();
+    std::fs::create_dir_all(&shard_ff).unwrap();
+    let cached_thumb_a = shard_0a.join("0a1b2c3d4e5f67890123456789abcdef01234567.jpg");
+    let cached_thumb_b = shard_ff.join("ff1b2c3d4e5f67890123456789abcdef01234567.webp");
+    std::fs::write(&cached_thumb_a, &img).unwrap();
+    std::fs::write(&cached_thumb_b, &img).unwrap();
+
+    // 2. Hidden `.thumbnails` directory
+    let dot_thumbs = lib_dir.join(".thumbnails");
+    std::fs::create_dir_all(&dot_thumbs).unwrap();
+    std::fs::write(dot_thumbs.join("preview.jpg"), &img).unwrap();
+
+    // 3. Legitimate manga folder literally named `thumb` (normal page names `01.png`, `02.png`)
+    let real_thumb_book = lib_dir.join("author_a").join("thumb");
+    std::fs::create_dir_all(&real_thumb_book).unwrap();
+    std::fs::write(real_thumb_book.join("01.png"), &img).unwrap();
+    std::fs::write(real_thumb_book.join("02.png"), &img).unwrap();
+
+    // 4. Legitimate CBZ archive alongside cache dir
+    write_cbz(
+        &lib_dir.join("[Circle (Artist)] Real Book.cbz"),
+        &[("01.png", &img)],
+    );
+
+    // Seed a stale mis-scanned DB row pointing to `thumb/0a` (simulating pre-fix library DB)
+    let mut db = Database::open_in_memory().unwrap();
+    db.upsert_book(&NewBookRecord {
+        file_path: shard_0a.to_string_lossy().into_owned(),
+        file_format: BookFormat::Dir,
+        file_size: 1024,
+        mtime_secs: 100,
+        raw_filename: "0a".to_string(),
+        title: "0a".to_string(),
+        title_jp: String::new(),
+        title_norm: "0a".to_string(),
+        page_count: 1,
+        cover_sha1: "0a1b2c3d4e5f67890123456789abcdef01234567".to_string(),
+        thumb_rel_path: String::new(),
+        language_badge: String::new(),
+        metadata_status: MetadataStatus::Unmatched,
+        source_url: String::new(),
+        tags: Vec::new(),
+    })
+    .unwrap();
+
+    let report = scan_library_roots(
+        &mut db,
+        std::slice::from_ref(&lib_dir),
+        &thumbs_dir,
+        None,
+        None,
+        None,
+    )
+    .expect("scan should succeed");
+
+    // Must discover ONLY the 2 real books (CBZ + `author_a/thumb`), skip `thumb/0a..ff` and `.thumbnails`
+    assert_eq!(report.total_discovered, 2, "report={report:?}");
+    assert_eq!(report.added_or_updated, 2);
+    // Must safely prune the stale `thumb/0a` DB row without touching disk files
+    assert_eq!(report.removed_missing, 1);
+    assert!(
+        cached_thumb_a.is_file(),
+        "disk cache file must remain untouched"
+    );
+    assert!(
+        cached_thumb_b.is_file(),
+        "disk cache file must remain untouched"
+    );
+
+    let (books, total) = db
+        .query_books(
+            &SearchQuery::parse("", LibraryScope::All, SortOrder::ImportedDesc),
+            20,
+            0,
+        )
+        .unwrap();
+    assert_eq!(total, 2);
+    assert!(books.iter().any(|b| b.title == "Real Book"));
+    assert!(books.iter().any(|b| b.title == "thumb"));
+    assert!(!books.iter().any(|b| b.title == "0a" || b.title == "ff"));
+}

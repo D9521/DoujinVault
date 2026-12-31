@@ -116,6 +116,23 @@ fn main() -> anyhow::Result<()> {
         return cli_batch::run_headless_batch_match(limit, retry_not_found, out_path.as_deref());
     }
 
+    if let Some(offline_path) = args
+        .windows(2)
+        .find(|w| w[0] == "--offline-match")
+        .map(|w| PathBuf::from(&w[1]))
+    {
+        let build_index = args.iter().any(|a| a == "--build-offline-index");
+        let out_path = args
+            .windows(2)
+            .find(|w| w[0] == "--offline-out")
+            .map(|w| PathBuf::from(&w[1]));
+        return cli_batch::run_headless_offline_match(
+            &offline_path,
+            build_index,
+            out_path.as_deref(),
+        );
+    }
+
     let resolved_data_dir = doujinvault_core::scanner::resolve_data_dir_info();
     install_crash_log_hook(&resolved_data_dir.path);
     configure_renderer_backend_env(&resolved_data_dir.path);

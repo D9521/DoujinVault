@@ -1,14 +1,48 @@
-// Online metadata candidate picker modal (clamped to narrow windows, scrollable, non-overlapping title/copy row).
+// Online metadata candidate picker modal:
+// default top-3 preview + one-click expand all, inline keyword re-search, JP/EN dual titles,
+// language & visual-cover-match badges, and lazy hydration status hint.
 
 import { Tokens, CandidateItem } from "../tokens.slint";
-import { CloseButton } from "../components.slint";
+import { ActionButton, CloseButton, OptionPill } from "../components.slint";
 import { ScrollView } from "std-widgets.slint";
+
+component MetaBadgePill inherits Rectangle {
+    in property <string> label;
+    in property <color> bg: Tokens.bg-surface;
+    in property <color> fg: Tokens.text-secondary;
+    in property <color> border-col: Tokens.border;
+
+    height: 22px;
+    border-radius: 4px;
+    background: root.bg;
+    border-width: 1px;
+    border-color: root.border-col;
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        Text {
+            text: root.label;
+            color: root.fg;
+            font-family: Tokens.font-family;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
 
 export component CandidatePickerOverlay inherits Rectangle {
     in property <[CandidateItem]> candidates;
+    in-out property <bool> candidates-expanded: false;
+    in-out property <string> search-query: "";
+    in property <bool> is-searching: false;
+    in property <string> active-source-label: "nhentai";
 
     callback close-candidates();
     callback apply-candidate(int);
+    callback research-candidates(string);
     callback copy-text(string, string);
 
     background: #000000B0;
@@ -18,8 +52,8 @@ export component CandidatePickerOverlay inherits Rectangle {
     }
 
     Rectangle {
-        width: Math.min(680px, parent.width - 48px);
-        height: Math.min(440px, parent.height - 48px);
+        width: Math.min(780px, parent.width - 40px);
+        height: Math.min(600px, parent.height - 40px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: Tokens.bg-surface;
@@ -44,7 +78,11 @@ export component CandidatePickerOverlay inherits Rectangle {
                         alignment: space-between;
                         spacing: 12px;
                         Text {
-                            text: "選擇線上元數據候選（依匹配度排序，最多 3 筆）";
+                            text: root.candidates.length > 3
+                                ? (root.candidates-expanded
+                                    ? "選擇元數據候選（已展開全部 " + root.candidates.length + " 筆 ｜ " + root.active-source-label + "）"
+                                    : "選擇元數據候選（共 " + root.candidates.length + " 筆，預設前 3 筆 ｜ " + root.active-source-label + "）")
+                                : "選擇元數據候選（共 " + root.candidates.length + " 筆 ｜ " + root.active-source-label + "）";
                             color: Tokens.text-primary;
                             font-family: Tokens.font-family;
                             font-size: Tokens.font-lg;
@@ -62,80 +100,253 @@ export component CandidatePickerOverlay inherits Rectangle {
 
             Rectangle { height: 1px; background: Tokens.border; }
 
+            // Fixed-height Inline Re-Search Bar (54px, strictly centered)
+            Rectangle {
+                height: 54px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 34px;
+                        spacing: 8px;
+
+                        Rectangle {
+                            height: 34px;
+                            horizontal-stretch: 1;
+                            background: Tokens.bg-input;
+                            border-radius: Tokens.radius-sm;
+                            border-width: 1px;
+                            border-color: kw-input.has-focus ? Tokens.accent : Tokens.border;
+                            clip: true;
+
+                            if root.search-query == "" : Text {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text: "輸入標題或作者關鍵字微調重搜（按 Enter 立即搜尋）...";
+                                color: Tokens.text-muted;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-sm;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            kw-input := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text <=> root.search-query;
+                                color: Tokens.text-primary;
+                                font-family: Tokens.font-family;
+                                font-size: Tokens.font-sm;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => {
+                                    if (!root.is-searching) {
+                                        root.research-candidates(root.search-query);
+                                    }
+                                }
+                            }
+                        }
+
+                        ActionButton {
+                            primary: true;
+                            label: root.is-searching ? "搜尋中..." : "重新搜尋";
+                            clicked => {
+                                if (!root.is-searching) {
+                                    root.research-candidates(root.search-query);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.border; }
+
+            // Scrollable candidate cards (top 3 collapsed by default, all when expanded)
             ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
-                    padding: 16px;
-                    spacing: 10px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 14px;
+                    padding-bottom: 4px;
+                    spacing: 0px;
                     alignment: start;
 
-                    for cand in root.candidates : Rectangle {
-                        min-height: 98px;
-                        background: cand-ta.has-hover ? Tokens.bg-hover : Tokens.bg-input;
-                        border-radius: Tokens.radius-md;
-                        border-width: 1px;
-                        border-color: cand-ta.has-hover ? Tokens.accent : Tokens.border;
+                    for cand[idx] in root.candidates : VerticalLayout {
+                        spacing: 0px;
+                        padding-bottom: (root.candidates-expanded || idx < 3) ? 10px : 0px;
 
-                        cand-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.apply-candidate(cand.index); }
-                        }
+                        if (root.candidates-expanded || idx < 3) : Rectangle {
+                            background: cand-ta.has-hover ? Tokens.bg-hover : Tokens.bg-input;
+                            border-radius: Tokens.radius-md;
+                            border-width: 1px;
+                            border-color: cand-ta.has-hover
+                                ? Tokens.accent
+                                : (cand.visual-verified ? #3E9F6E : Tokens.border);
+                            clip: true;
 
-                        VerticalLayout {
-                            padding: 12px;
-                            spacing: 6px;
+                            cand-ta := TouchArea {
+                                enabled: !root.is-searching;
+                                mouse-cursor: pointer;
+                                clicked => { root.apply-candidate(cand.index); }
+                            }
 
-                            HorizontalLayout {
-                                height: 24px;
-                                spacing: 10px;
-                                Text {
-                                    text: "[" + cand.source-name + " ｜ 匹配度 " + cand.confidence + "%] " + cand.title;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 6px;
+
+                                // Row 1: Rank, Source, Confidence, Language, Pages, Visual Match + Copy URL
+                                HorizontalLayout {
+                                    height: 24px;
+                                    spacing: 6px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        MetaBadgePill {
+                                            label: "#" + (cand.index + 1) + " · " + cand.source-name + " · " + cand.confidence + "%";
+                                            bg: cand.confidence >= 85 ? Tokens.accent-soft : Tokens.bg-surface;
+                                            fg: cand.confidence >= 85 ? Tokens.text-primary : Tokens.text-secondary;
+                                            border-col: cand.confidence >= 85 ? Tokens.accent : Tokens.border;
+                                        }
+                                    }
+
+                                    if cand.language-badge != "" : VerticalLayout {
+                                        alignment: center;
+                                        MetaBadgePill {
+                                            label: cand.language-badge;
+                                            bg: Tokens.tag-language-bg;
+                                            fg: Tokens.tag-language-fg;
+                                            border-col: #2E6448;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        MetaBadgePill {
+                                            label: cand.page-count + " 頁";
+                                        }
+                                    }
+
+                                    if cand.visual-verified : VerticalLayout {
+                                        alignment: center;
+                                        MetaBadgePill {
+                                            label: "封面吻合";
+                                            bg: #1B4230;
+                                            fg: #9FF2C5;
+                                            border-col: #3E9F6E;
+                                        }
+                                    }
+
+                                    Rectangle { horizontal-stretch: 1; }
+
+                                    Rectangle {
+                                        width: 68px;
+                                        height: 24px;
+                                        border-radius: 4px;
+                                        background: cpcand-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
+                                        border-width: 1px;
+                                        border-color: Tokens.border;
+                                        Text {
+                                            text: "複製網址";
+                                            color: Tokens.text-secondary;
+                                            font-family: Tokens.font-family;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        cpcand-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.copy-text(cand.source-url, "候選網址"); }
+                                        }
+                                    }
+                                }
+
+                                // Row 2: Original Japanese Title (prominent when available)
+                                if cand.title-jp != "" : Text {
+                                    text: cand.title-jp;
                                     color: Tokens.text-primary;
                                     font-family: Tokens.font-family;
                                     font-size: Tokens.font-md;
                                     font-weight: 700;
-                                    vertical-alignment: center;
                                     overflow: elide;
-                                    horizontal-stretch: 1;
                                 }
-                                Rectangle {
-                                    width: 66px;
-                                    height: 24px;
-                                    border-radius: 4px;
-                                    background: cpcand-ta.has-hover ? Tokens.bg-hover : Tokens.bg-surface;
-                                    border-width: 1px;
-                                    border-color: Tokens.border;
-                                    Text {
-                                        text: "複製網址";
-                                        color: Tokens.text-secondary;
-                                        font-family: Tokens.font-family;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    cpcand-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.copy-text(cand.source-url, "候選網址"); }
-                                    }
+
+                                // Row 3: English / Pretty Title
+                                Text {
+                                    text: cand.title;
+                                    color: cand.title-jp == "" ? Tokens.text-primary : Tokens.text-secondary;
+                                    font-family: Tokens.font-family;
+                                    font-size: cand.title-jp == "" ? Tokens.font-md : Tokens.font-sm;
+                                    font-weight: cand.title-jp == "" ? 700 : 600;
+                                    overflow: elide;
+                                }
+
+                                // Row 4: Source URL
+                                Text {
+                                    text: cand.source-url;
+                                    color: Tokens.accent;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-xs;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+
+                                // Row 5: Tag preview or lazy hydration notice
+                                Text {
+                                    text: cand.tags-hydrated && cand.tag-preview != ""
+                                        ? cand.tag-preview
+                                        : (cand.tags-hydrated ? "此條目無額外標籤" : "點擊套用時自動讀取完整標籤");
+                                    color: cand.tags-hydrated ? Tokens.text-secondary : Tokens.text-muted;
+                                    font-family: Tokens.font-family;
+                                    font-size: Tokens.font-xs;
+                                    overflow: elide;
                                 }
                             }
+                        }
+                    }
+                }
+            }
 
-                            Text {
-                                text: cand.page-count + " 頁 ｜ " + cand.source-url;
-                                color: Tokens.accent;
-                                font-family: Tokens.font-family;
-                                font-size: Tokens.font-xs;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
+            Rectangle { height: 1px; background: Tokens.border; }
 
-                            Text {
-                                text: cand.tag-preview;
-                                color: Tokens.text-secondary;
-                                font-family: Tokens.font-family;
-                                font-size: Tokens.font-xs;
-                                overflow: elide;
+            // Fixed-height Footer Bar (54px, strictly centered)
+            Rectangle {
+                height: 54px;
+                background: Tokens.bg-sidebar;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: center;
+                    HorizontalLayout {
+                        height: 34px;
+                        alignment: space-between;
+                        spacing: 12px;
+
+                        Text {
+                            text: root.is-searching
+                                ? "正在搜尋或補抓完整標籤，請稍候..."
+                                : "點擊任一候選套用元數據（未命中時可於上方改詞重搜）";
+                            color: Tokens.text-muted;
+                            font-family: Tokens.font-family;
+                            font-size: Tokens.font-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+
+                        if root.candidates.length > 3 : OptionPill {
+                            label: root.candidates-expanded
+                                ? "收合至前 3 筆"
+                                : "展開全部候選（共 " + root.candidates.length + " 筆，展開其餘 " + (root.candidates.length - 3) + " 筆）";
+                            active: !root.candidates-expanded;
+                            clicked => {
+                                root.candidates-expanded = !root.candidates-expanded;
                             }
                         }
                     }

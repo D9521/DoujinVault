@@ -374,6 +374,9 @@ fn bind_detail_callbacks(window: &MainWindow) {
     window.on_detail_auto_search(|| {
         with_user_controller(|ctrl| ctrl.start_nhentai_smart_search());
     });
+    window.on_detail_search_offline_db(|| {
+        with_user_controller(|ctrl| ctrl.start_offline_db_search());
+    });
     window.on_detail_search_ehentai(|| {
         with_user_controller(|ctrl| ctrl.start_ehentai_search());
     });
@@ -383,12 +386,16 @@ fn bind_detail_callbacks(window: &MainWindow) {
     window.on_detail_apply_candidate(|idx| {
         with_user_controller(|ctrl| ctrl.apply_online_candidate(idx as usize));
     });
+    window.on_detail_research_candidates(|query| {
+        with_user_controller(|ctrl| ctrl.research_candidates_with_keyword(&query));
+    });
     window.on_detail_close_candidates(|| {
         with_user_controller(|ctrl| {
             ctrl.pending_candidates.clear();
             ctrl.pending_candidates_book_id = None;
             if let Some(win) = ctrl.win.upgrade() {
                 win.set_detail_show_candidates(false);
+                win.set_detail_candidates_expanded(false);
             }
         });
     });
@@ -689,11 +696,15 @@ fn bind_settings_callbacks(window: &MainWindow) {
         with_user_controller(|ctrl| {
             if let Some(win) = ctrl.win.upgrade() {
                 win.set_settings_offline_db(file.to_string_lossy().into_owned().into());
+                ctrl.sync_offline_db_status_to_ui(&win);
             }
         });
     });
+    window.on_settings_toggle_build_offline_index(|| {
+        with_user_controller(|ctrl| ctrl.toggle_build_offline_index());
+    });
     window.on_settings_run_offline_match(|| {
-        with_user_controller(|ctrl| ctrl.start_offline_batch_match());
+        with_user_controller(|ctrl| ctrl.toggle_offline_batch_match());
     });
     window.on_settings_browse_eh_dict(|| {
         let file = win_platform::pick_file_dialog(

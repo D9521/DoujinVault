@@ -135,6 +135,7 @@ fn scores_sha1_hash_hits_with_high_confidence_and_prefers_matching_pages_and_chi
         source_name: "E-Hentai".to_string(),
         language_badge: "日".to_string(),
         confidence: 0,
+        visual_verified: false,
         tags: Vec::new(),
     };
     let eh_zh = FetchedMetadata {
@@ -349,6 +350,7 @@ fn sanitizes_nhentai_hyphens_builds_artist_page_queries_and_blocks_false_positiv
         source_name: "nhentai".to_string(),
         language_badge: "中".to_string(),
         confidence: 0,
+        visual_verified: false,
         tags: Vec::new(),
     };
     let right_book = FetchedMetadata {
@@ -386,6 +388,7 @@ fn sanitizes_nhentai_hyphens_builds_artist_page_queries_and_blocks_false_positiv
         source_name: "nhentai".to_string(),
         language_badge: "中".to_string(),
         confidence: 0,
+        visual_verified: false,
         tags: Vec::new(),
     };
     let s_censored = score_candidate_detailed(
@@ -460,6 +463,7 @@ fn handles_messy_filenames_cjk_digits_digit_boundaries_kanji_variants_and_hanzi_
         source_name: "nhentai".to_string(),
         language_badge: "英".to_string(),
         confidence: 0,
+        visual_verified: false,
         tags: Vec::new(),
     };
     let s_vol4_vs_42 = score_candidate_detailed(
@@ -488,6 +492,7 @@ fn handles_messy_filenames_cjk_digits_digit_boundaries_kanji_variants_and_hanzi_
         source_name: "nhentai".to_string(),
         language_badge: "英".to_string(),
         confidence: 92,
+        visual_verified: false,
         tags: Vec::new(),
     };
     let mut kanojo_zh = FetchedMetadata {
@@ -499,6 +504,7 @@ fn handles_messy_filenames_cjk_digits_digit_boundaries_kanji_variants_and_hanzi_
         source_name: "nhentai".to_string(),
         language_badge: "中".to_string(),
         confidence: 0,
+        visual_verified: false,
         tags: Vec::new(),
     };
     kanojo_zh.confidence = score_candidate_detailed(
@@ -545,6 +551,7 @@ fn handles_messy_filenames_cjk_digits_digit_boundaries_kanji_variants_and_hanzi_
         source_name: "nhentai".to_string(),
         language_badge: "中".to_string(),
         confidence: 0,
+        visual_verified: false,
         tags: Vec::new(),
     };
     let s_trad = score_candidate_detailed(
@@ -574,6 +581,7 @@ fn sort_candidates_prefer_hanzi_maintains_strict_total_order_under_cycle_and_str
         source_name: "nhentai".to_string(),
         language_badge: lang.to_string(),
         confidence,
+        visual_verified: false,
         tags: Vec::new(),
     };
 
@@ -663,4 +671,315 @@ fn sort_candidates_prefer_hanzi_maintains_strict_total_order_under_cycle_and_str
     sort_candidates_prefer_hanzi(&mut empty, "中");
     let mut single = vec![stress.remove(0)];
     sort_candidates_prefer_hanzi(&mut single, "中");
+}
+
+#[test]
+fn kanojo_saimin_volume_conflict_blocks_vol4_and_ranks_519736_first() {
+    let make_nh = |id: u32, title: &str, title_jp: &str, pages: u32, lang: &str| FetchedMetadata {
+        title: title.to_string(),
+        title_jp: title_jp.to_string(),
+        page_count: pages,
+        cover_url: String::new(),
+        source_url: format!("https://nhentai.net/g/{id}/"),
+        source_name: "nhentai".to_string(),
+        language_badge: lang.to_string(),
+        confidence: 0,
+        visual_verified: false,
+        tags: Vec::new(),
+    };
+
+    let vol4_a = make_nh(
+        679121,
+        "[Ranshi to Kimi to. (santa)] Kanojo Saimin 4 [Chinese] [Digital]",
+        "[乱視と君と。 (santa)] 彼女催眠4 [中国翻訳] [DL版]",
+        48,
+        "中",
+    );
+    let vol4_b = make_nh(
+        688401,
+        "[Ranshi to Kimi to. (santa)] Kanojo Saimin 4 [Chinese]",
+        "[乱視と君と。 (santa)] 彼女催眠 4 [中国翻訳]",
+        48,
+        "中",
+    );
+    let vol4_c = make_nh(
+        678954,
+        "[Ranshi to Kimi to. (santa)] Kanojo Saimin 4 [Japanese] [Digital]",
+        "[乱視と君と。 (santa)] 彼女催眠4 [DL版]",
+        48,
+        "日",
+    );
+    let vol1_true = make_nh(
+        519736,
+        "[Ranshi to Kimi to. (santa)] Kanojo Saimin [Chinese] [Digital]",
+        "[乱視と君と。 (santa)] 彼女催眠 [中国翻訳] [DL版]",
+        48,
+        "中",
+    );
+
+    // Case A: Tier2 local book whose title dropped `1` -> `"Kanojo Saimin"` (no trailing volume)
+    let mut pool_no_vol = vec![
+        vol4_a.clone(),
+        vol4_b.clone(),
+        vol4_c.clone(),
+        vol1_true.clone(),
+    ];
+    let ctx_no_vol = MatchContext {
+        local_title_norm: &normalize_title("Kanojo Saimin"),
+        local_pages: 48,
+        local_artists: &["santa".to_string()],
+        local_lang: "中",
+        hash_matched: false,
+    };
+    rerank_candidates(&mut pool_no_vol, &ctx_no_vol, &[]);
+    assert_eq!(
+        pool_no_vol[0].source_url, "https://nhentai.net/g/519736/",
+        "#519736 must win over Kanojo Saimin 4 even when local title omits vol 1: {pool_no_vol:?}"
+    );
+    assert!(pool_no_vol[0].confidence >= 95);
+    for wrong in &pool_no_vol[1..] {
+        assert!(
+            wrong.confidence <= 38,
+            "volume 4 candidate must be penalized <= 38 against unnumbered vol 1, got {}",
+            wrong.confidence
+        );
+    }
+
+    // Case B: Raw filename with explicit `彼女催眠 1`
+    let mut pool_vol1 = vec![vol4_a, vol4_b, vol4_c, vol1_true];
+    let ctx_vol1 = MatchContext {
+        local_title_norm: &normalize_title("彼女催眠 1"),
+        local_pages: 48,
+        local_artists: &["santa".to_string(), "乱視と君と。".to_string()],
+        local_lang: "中",
+        hash_matched: false,
+    };
+    rerank_candidates(&mut pool_vol1, &ctx_vol1, &["Kanojo Saimin".to_string()]);
+    assert_eq!(pool_vol1[0].source_url, "https://nhentai.net/g/519736/");
+    assert!(pool_vol1[0].confidence >= 95);
+    assert!(pool_vol1[1].confidence <= 38);
+}
+
+#[test]
+fn splits_multi_artists_transliterates_kana_and_relaxes_censored_and_fullwidth_queries() {
+    use crate::metadata::filename_parser::parse_doujin_filename;
+
+    // 1. Multi-author splitting across `、` `,` `，` `&` `/` `×` ` x ` without breaking `rex` / `x-ration`
+    let parsed_multi = parse_doujin_filename("[Circle (shuffle、kozi)] Sample Title.cbz");
+    assert_eq!(parsed_multi.artists, vec!["shuffle", "kozi"]);
+
+    let split_mixed = normalize_artists(&[
+        "shuffle、kozi".to_string(),
+        "alpha / beta".to_string(),
+        "gamma×delta".to_string(),
+        "one x two".to_string(),
+        "x-ration".to_string(),
+        "rex".to_string(),
+    ]);
+    assert_eq!(
+        split_mixed,
+        vec![
+            "shuffle", "kozi", "alpha", "beta", "gamma", "delta", "one", "two", "x-ration", "rex"
+        ]
+    );
+
+    let sq_multi = build_nhentai_structured_queries(&["shuffle、kozi".to_string()], None, 32);
+    assert!(
+        sq_multi.iter().any(|q| q.starts_with("artist:shuffle ")),
+        "expected artist:shuffle in {sq_multi:?}"
+    );
+    assert!(
+        sq_multi.iter().any(|q| q.starts_with("artist:kozi ")),
+        "expected artist:kozi in {sq_multi:?}"
+    );
+
+    // 2. Pure-Rust Kana -> Hepburn Romaji transliteration
+    assert_eq!(kana_to_romaji("きょくちょ").as_deref(), Some("kyokucho"));
+    assert_eq!(kana_to_romaji("ビフィダス").as_deref(), Some("bifidasu"));
+    assert_eq!(
+        kana_to_romaji("むなしむじょう").as_deref(),
+        Some("munashimujou")
+    );
+    assert!(
+        kana_to_romaji_variants("むなしむじょう")
+            .iter()
+            .any(|v| v == "munashimujo")
+    );
+    assert!(
+        kana_to_romaji_variants("うなっち")
+            .iter()
+            .any(|v| v == "unacchi")
+    );
+    // Mixed Kanji cannot be blindly transliterated
+    assert_eq!(kana_to_romaji("黒ごま製造工場"), None);
+    // Pure ASCII returns None (no Kana present)
+    assert_eq!(kana_to_romaji("santa"), None);
+
+    let sq_kana = build_nhentai_structured_queries(&["きょくちょ".to_string()], None, 28);
+    assert!(
+        sq_kana.iter().any(|q| q.starts_with("きょくちょ ")),
+        "kana artist without DB alias must include raw Japanese artist+pages recall: {sq_kana:?}"
+    );
+    assert!(
+        sq_kana.iter().any(|q| q.starts_with("artist:kyokucho ")),
+        "kana artist without DB alias must also include Hepburn romaji recall: {sq_kana:?}"
+    );
+
+    // 3. Fullwidth normalization & censored placeholder clean-segment relaxation
+    assert_eq!(normalize_fullwidth_text("ＱＰ！　１２３"), "QP! 123");
+    assert_eq!(sanitize_nhentai_text_query("ＱＰ！おま●こ"), "QP おま こ");
+    assert_eq!(
+        extract_censored_clean_segment("おま●こには勝てなかったよ").as_deref(),
+        Some("こには勝てなかったよ")
+    );
+    assert_eq!(extract_censored_clean_segment("普通のタイトル"), None);
+}
+
+#[test]
+fn fuzzy_idf_reranker_is_strictly_ordered_and_blocks_same_artist_false_positives() {
+    let make = |id: u32, title: &str, title_jp: &str, pages: u32, visual: bool| FetchedMetadata {
+        title: title.to_string(),
+        title_jp: title_jp.to_string(),
+        page_count: pages,
+        cover_url: String::new(),
+        source_url: format!("https://nhentai.net/g/{id}/"),
+        source_name: "nhentai".to_string(),
+        language_badge: "中".to_string(),
+        confidence: if visual { 94 } else { 0 },
+        visual_verified: visual,
+        tags: vec![TagInput::new(TagNamespace::Artist, "kyokucho")],
+    };
+
+    // Pool with 3 different works by the same artist (`kyokucho`) and same page count (36p)
+    let base_pool = vec![
+        make(
+            101,
+            "Different Work Alpha",
+            "[きょくちょ] 全然別の作品A [中国翻訳]",
+            36,
+            false,
+        ),
+        make(
+            102,
+            "Different Work Beta",
+            "[きょくちょ] 全然別の作品B [中国翻訳]",
+            36,
+            false,
+        ),
+        make(
+            103,
+            "Zecchou Miki-chan",
+            "[きょくちょ] 絶頂❤ミキちゃん [中国翻訳] [DL版]",
+            36,
+            false,
+        ),
+        make(
+            104,
+            "Zecchou Miki-chan 2",
+            "[きょくちょ] 絶頂❤ミキちゃん 2 [中国翻訳]",
+            36,
+            false,
+        ),
+    ];
+
+    let ctx = MatchContext {
+        local_title_norm: &normalize_title("絕頂❤ミキちゃん"),
+        local_pages: 36,
+        local_artists: &["きょくちょ".to_string()],
+        local_lang: "中",
+        hash_matched: false,
+    };
+
+    // Verify permutation invariance (strict total order)
+    let mut forward = base_pool.clone();
+    rerank_candidates(&mut forward, &ctx, &[]);
+    let mut reversed = base_pool;
+    reversed.reverse();
+    rerank_candidates(&mut reversed, &ctx, &[]);
+
+    assert_eq!(forward[0].source_url, "https://nhentai.net/g/103/");
+    assert_eq!(reversed[0].source_url, "https://nhentai.net/g/103/");
+    assert!(forward[0].confidence >= 95);
+
+    // Same artist + same pages + different title MUST stay <= 45 (never auto-accepted)
+    for other in &forward[1..] {
+        assert!(
+            other.confidence <= 45,
+            "same artist different work/vol must be capped <= 45, got {} for {}",
+            other.confidence,
+            other.source_url
+        );
+    }
+
+    // Visual cover verification boosts & ranks visual match above text-only close match
+    let mut vis_pool = vec![
+        make(201, "Exact Text Only", "完全一致標題", 36, false),
+        make(202, "Translated Edition", "完全一致標題", 36, true),
+    ];
+    vis_pool[0].confidence = 92;
+    vis_pool[1].confidence = 92;
+    sort_candidates_prefer_hanzi(&mut vis_pool, "中");
+    assert_eq!(vis_pool[0].source_url, "https://nhentai.net/g/202/");
+    assert!(vis_pool[0].visual_verified);
+
+    // Same-artist light-novel template titles with different subjects must NOT false-match
+    let template_wrong = FetchedMetadata {
+        title: "Yuusha no Ore ga Teikyuu Futanari Monster ni Makeru Wake ga Nai!".to_string(),
+        title_jp: "[まるちぃず (るんるん)] 勇者の俺が低級ふたなりモンスターに負ける訳がない! [中国翻訳] [DL版]".to_string(),
+        page_count: 13,
+        cover_url: String::new(),
+        source_url: "https://nhentai.net/g/304007/".to_string(),
+        source_name: "nhentai".to_string(),
+        language_badge: "中".to_string(),
+        confidence: 0,
+        visual_verified: false,
+        tags: vec![TagInput::new(TagNamespace::Artist, "runrun")],
+    };
+    let s_template = score_candidate_detailed(
+        &template_wrong,
+        &MatchContext {
+            local_title_norm: &normalize_title(
+                "王子の僕がふたなりサキュバスなんかに負ける訳がない!",
+            ),
+            local_pages: 13,
+            local_artists: &["るんるん".to_string(), "まるちぃず".to_string()],
+            local_lang: "中",
+            hash_matched: false,
+        },
+    );
+    assert!(
+        s_template <= 45,
+        "different book sharing light-novel template suffix must stay <= 45, got {s_template}"
+    );
+
+    // Reordered words of the SAME book (`東方陵辱25 霊夢野外緊縛フルカラー` vs `東方陵辱フルカラー25霊夢野外緊縛`)
+    // must still pass cleanly via fuzzy N-gram similarity
+    let reordered_right = FetchedMetadata {
+        title: "Touhou ryoujoku 25".to_string(),
+        title_jp:
+            "[ナギヤマスギ (那岐山)] 東方陵辱フルカラー25霊夢野外緊縛 (東方Project) [无毒汉化组]"
+                .to_string(),
+        page_count: 19,
+        cover_url: String::new(),
+        source_url: "https://nhentai.net/g/120267/".to_string(),
+        source_name: "nhentai".to_string(),
+        language_badge: "中".to_string(),
+        confidence: 0,
+        visual_verified: false,
+        tags: Vec::new(),
+    };
+    let s_reordered = score_candidate_detailed(
+        &reordered_right,
+        &MatchContext {
+            local_title_norm: &normalize_title("東方陵辱25 霊夢野外緊縛フルカラー"),
+            local_pages: 19,
+            local_artists: &["那岐山".to_string()],
+            local_lang: "中",
+            hash_matched: false,
+        },
+    );
+    assert!(
+        s_reordered >= 80,
+        "reordered words of same book should score >= 80, got {s_reordered}"
+    );
 }

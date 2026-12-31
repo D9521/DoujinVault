@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "doujinvault"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "doujinvault-core"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "crossbeam-channel",
  "fast_image_resize",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "doujinvault-server"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "doujinvault-core",
  "image",

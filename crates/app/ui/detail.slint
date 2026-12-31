@@ -109,6 +109,7 @@ export component DetailView inherits Rectangle {
     in property <int> rating: 0;
     in property <bool> nh-not-found: false;
     in property <bool> has-content-tags: false;
+    in property <bool> has-offline-db: false;
     in property <int> custom-source-count: 0;
     in property <bool> has-prev-book: false;
     in property <bool> has-next-book: false;
@@ -123,6 +124,9 @@ export component DetailView inherits Rectangle {
     in property <bool> is-fetching-meta: false;
     in property <bool> show-candidates: false;
     in property <[CandidateItem]> candidates;
+    in-out property <bool> candidates-expanded: false;
+    in-out property <string> candidate-search-query: "";
+    in property <string> candidate-source-label: "nhentai";
 
     in-out property <bool> show-manual-editor: false;
     in-out property <bool> manual-editor-dirty: false;
@@ -171,10 +175,12 @@ export component DetailView inherits Rectangle {
     callback tag-clicked(string, string, int);
     callback import-by-url(string);
     callback auto-search-match();
+    callback search-offline-db();
     callback search-ehentai();
     callback search-third-party();
     callback open-settings();
     callback apply-candidate(int);
+    callback research-candidates(string);
     callback close-candidates();
     callback open-manual-editor();
     callback editor-select-namespace(int);
@@ -253,6 +259,7 @@ export component DetailView inherits Rectangle {
                     rating: root.rating;
                     nh-not-found: root.nh-not-found;
                     has-content-tags: root.has-content-tags;
+                    has-offline-db: root.has-offline-db;
                     custom-source-count: root.custom-source-count;
                     cover: root.cover;
                     tag-groups: root.tag-groups;
@@ -273,6 +280,7 @@ export component DetailView inherits Rectangle {
                     tag-clicked(ns, n, m) => { root.tag-clicked(ns, n, m); }
                     import-by-url(u) => { root.import-by-url(u); }
                     auto-search-match => { root.auto-search-match(); }
+                    search-offline-db => { root.search-offline-db(); }
                     search-ehentai => { root.search-ehentai(); }
                     search-third-party => { root.search-third-party(); }
                     open-settings => { root.open-settings(); }
@@ -385,8 +393,13 @@ export component DetailView inherits Rectangle {
         width: 100%;
         height: 100%;
         candidates: root.candidates;
+        candidates-expanded <=> root.candidates-expanded;
+        search-query <=> root.candidate-search-query;
+        is-searching: root.is-fetching-meta;
+        active-source-label: root.candidate-source-label;
         close-candidates => { root.close-candidates(); }
         apply-candidate(idx) => { root.apply-candidate(idx); }
+        research-candidates(q) => { root.research-candidates(q); }
         copy-text(t, l) => { root.copy-text(t, l); }
     }
 

@@ -163,6 +163,7 @@ fn convert_nh_gallery(g: NhGallery, source_name: &str) -> FetchedMetadata {
         source_name: source_name.to_string(),
         language_badge,
         confidence: 50,
+        visual_verified: false,
         tags,
     }
 }
@@ -275,6 +276,7 @@ fn convert_eh_gallery(g: EhGalleryMeta) -> FetchedMetadata {
         source_name: "E-Hentai".to_string(),
         language_badge,
         confidence: 50,
+        visual_verified: false,
         tags,
     }
 }

@@ -47,6 +47,7 @@ impl BatchMetadataProvider for FakeProvider {
                         source_name: "nhentai".to_string(),
                         language_badge: "中".to_string(),
                         confidence: 95,
+                        visual_verified: false,
                         tags: vec![TagInput::new(TagNamespace::Female, "sole female")],
                     }])
                 } else {
@@ -76,6 +77,7 @@ impl BatchMetadataProvider for FakeProvider {
                 source_name: "E-Hentai".to_string(),
                 language_badge: "中".to_string(),
                 confidence: 90,
+                visual_verified: false,
                 tags: vec![TagInput::new(TagNamespace::Language, "chinese")],
             }])
         } else {
@@ -276,6 +278,7 @@ fn batch_honors_cancel_flag_and_supports_ehentai_window_batching() {
                         source_name: "E-Hentai".to_string(),
                         language_badge: "中".to_string(),
                         confidence: 92,
+                        visual_verified: false,
                         tags: Vec::new(),
                     }])
                 })

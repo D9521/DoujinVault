@@ -115,14 +115,31 @@ impl AppController {
         };
 
         let offline_path = self.settings.offline_db_path.trim();
+        let sidecar_path = self.offline_sidecar_path();
         let (offline_ok, offline_msg) = if offline_path.is_empty() {
             (
                 false,
-                "離線元資料庫：未設定（選配：可匯入 E-Hentai api_dump.sqlite 進行零聯網秒配）"
+                "離線元資料庫：未設定（選配：可匯入 E-Hentai api_dump.sqlite 進行零聯網秒配與模糊搜尋）"
                     .to_string(),
             )
         } else if PathBuf::from(offline_path).is_file() {
-            (true, format!("離線元資料庫已就緒：{offline_path}"))
+            let idx_note = match doujinvault_core::metadata::offline_db::inspect_offline_sidecar(
+                std::path::Path::new(offline_path),
+                &sidecar_path,
+            ) {
+                doujinvault_core::metadata::offline_db::OfflineSidecarStatus::Ready {
+                    indexed_rows,
+                    ..
+                } => format!("（模糊索引已就緒 · {indexed_rows} 筆）"),
+                doujinvault_core::metadata::offline_db::OfflineSidecarStatus::Stale => {
+                    "（模糊索引已過期，建議重建）".to_string()
+                }
+                _ => "（尚未建置模糊索引，仍可直接串流秒配）".to_string(),
+            };
+            (
+                true,
+                format!("離線元資料庫已就緒：{offline_path} {idx_note}"),
+            )
         } else {
             (false, format!("離線元資料庫路徑找不到檔案：{offline_path}"))
         };

@@ -93,6 +93,7 @@ export component MainWindow inherits Window {
     in property <int> detail-rating: 0;
     in property <bool> detail-nh-not-found: false;
     in property <bool> detail-has-content-tags: false;
+    in property <bool> detail-has-offline-db: false;
     in property <int> detail-custom-source-count: 0;
     in property <bool> detail-has-prev-book: false;
     in property <bool> detail-has-next-book: false;
@@ -105,6 +106,9 @@ export component MainWindow inherits Window {
     in property <bool> detail-is-fetching: false;
     in property <bool> detail-show-candidates: false;
     in property <[CandidateItem]> detail-candidates;
+    in-out property <bool> detail-candidates-expanded: false;
+    in-out property <string> detail-candidate-search-query: "";
+    in property <string> detail-candidate-source-label: "nhentai";
     in-out property <bool> detail-show-manual-editor: false;
     in-out property <bool> detail-manual-editor-dirty: false;
     in-out property <string> detail-manual-title: "";
@@ -206,6 +210,11 @@ export component MainWindow inherits Window {
     in property <bool> settings-meta-health-dict-ok: false;
     in property <string> settings-meta-health-offline: "";
     in property <bool> settings-meta-health-offline-ok: false;
+    in property <string> settings-offline-index-status: "";
+    in property <bool> settings-offline-index-ready: false;
+    in property <bool> settings-is-building-offline-index: false;
+    in property <bool> settings-is-offline-matching: false;
+    in property <string> settings-offline-task-status: "";
     in-out property <int> settings-view-mode: 0;
     in-out property <int> settings-direction: 0;
     in-out property <int> settings-sensitivity: 0;
@@ -311,9 +320,11 @@ export component MainWindow inherits Window {
     callback detail-tag-clicked(string, string, int);
     callback detail-import-url(string);
     callback detail-auto-search();
+    callback detail-search-offline-db();
     callback detail-search-ehentai();
     callback detail-search-third-party();
     callback detail-apply-candidate(int);
+    callback detail-research-candidates(string);
     callback detail-close-candidates();
     callback detail-open-manual-editor();
     callback detail-editor-select-namespace(int);
@@ -380,6 +391,7 @@ export component MainWindow inherits Window {
     callback settings-toggle-rebuild-thumbs();
     callback settings-cleanup-orphan-thumbs();
     callback settings-browse-offline-db();
+    callback settings-toggle-build-offline-index();
     callback settings-run-offline-match();
     callback settings-browse-eh-dict();
     callback settings-apply-eh-dict();
@@ -633,6 +645,7 @@ export component MainWindow inherits Window {
             rating: root.detail-rating;
             nh-not-found: root.detail-nh-not-found;
             has-content-tags: root.detail-has-content-tags;
+            has-offline-db: root.detail-has-offline-db;
             custom-source-count: root.detail-custom-source-count;
             has-prev-book: root.detail-has-prev-book;
             has-next-book: root.detail-has-next-book;
@@ -645,6 +658,9 @@ export component MainWindow inherits Window {
             is-fetching-meta: root.detail-is-fetching;
             show-candidates: root.detail-show-candidates;
             candidates: root.detail-candidates;
+            candidates-expanded <=> root.detail-candidates-expanded;
+            candidate-search-query <=> root.detail-candidate-search-query;
+            candidate-source-label: root.detail-candidate-source-label;
             show-manual-editor <=> root.detail-show-manual-editor;
             manual-editor-dirty <=> root.detail-manual-editor-dirty;
             manual-title-text <=> root.detail-manual-title;
@@ -682,6 +698,7 @@ export component MainWindow inherits Window {
             tag-clicked(ns, name, mode) => { root.detail-tag-clicked(ns, name, mode); }
             import-by-url(u) => { root.detail-import-url(u); }
             auto-search-match => { root.detail-auto-search(); }
+            search-offline-db => { root.detail-search-offline-db(); }
             search-ehentai => { root.detail-search-ehentai(); }
             search-third-party => { root.detail-search-third-party(); }
             open-settings => {
@@ -690,6 +707,7 @@ export component MainWindow inherits Window {
                 global-keys.focus();
             }
             apply-candidate(idx) => { root.detail-apply-candidate(idx); }
+            research-candidates(q) => { root.detail-research-candidates(q); }
             close-candidates => { root.detail-close-candidates(); }
             open-manual-editor => { root.detail-open-manual-editor(); }
             editor-select-namespace(idx) => { root.detail-editor-select-namespace(idx); }
@@ -857,6 +875,11 @@ export component MainWindow inherits Window {
             meta-health-dict-ok: root.settings-meta-health-dict-ok;
             meta-health-offline: root.settings-meta-health-offline;
             meta-health-offline-ok: root.settings-meta-health-offline-ok;
+            offline-index-status: root.settings-offline-index-status;
+            offline-index-ready: root.settings-offline-index-ready;
+            is-building-offline-index: root.settings-is-building-offline-index;
+            is-offline-matching: root.settings-is-offline-matching;
+            offline-task-status: root.settings-offline-task-status;
             default-view-mode <=> root.settings-view-mode;
             reading-direction <=> root.settings-direction;
             edge-sensitivity <=> root.settings-sensitivity;
@@ -904,6 +927,7 @@ export component MainWindow inherits Window {
             toggle-rebuild-thumbs => { root.settings-toggle-rebuild-thumbs(); }
             cleanup-orphan-thumbs => { root.settings-cleanup-orphan-thumbs(); }
             browse-offline-db => { root.settings-browse-offline-db(); }
+            toggle-build-offline-index => { root.settings-toggle-build-offline-index(); }
             run-offline-match => { root.settings-run-offline-match(); }
             browse-eh-translation => { root.settings-browse-eh-dict(); }
             apply-eh-translation => { root.settings-apply-eh-dict(); }

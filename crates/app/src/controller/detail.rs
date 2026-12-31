@@ -142,6 +142,7 @@ impl AppController {
         win.set_detail_rating(detail.rating as i32);
         win.set_detail_nh_not_found(detail.nh_not_found);
         win.set_detail_has_content_tags(has_content_tags);
+        win.set_detail_has_offline_db(self.has_valid_offline_db());
         win.set_detail_custom_source_count(custom_source_count as i32);
         win.set_detail_has_prev_book(prev_id.is_some());
         win.set_detail_has_next_book(next_id.is_some());
@@ -202,6 +203,7 @@ impl AppController {
                 .map(|v| v.len())
                 .unwrap_or(0);
             win.set_detail_custom_source_count(count as i32);
+            win.set_detail_has_offline_db(self.has_valid_offline_db());
         }
     }
 

@@ -100,7 +100,8 @@ impl AppController {
 
     fn has_active_data_writers(&self) -> bool {
         self.is_scanning
-            || self.is_offline_matching
+            || self.offline_match_cancel.is_some()
+            || self.offline_index_cancel.is_some()
             || self.batch_cancel.is_some()
             || self.thumb_rebuild_cancel.is_some()
     }

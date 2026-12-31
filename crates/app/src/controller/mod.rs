@@ -8,6 +8,7 @@ mod data_dir;
 mod detail;
 mod duplicates;
 mod library;
+mod offline_meta;
 mod online_meta;
 mod reader;
 mod reader_extras;
@@ -35,10 +36,13 @@ use doujinvault_core::cache::{
 use doujinvault_core::db::Database;
 use doujinvault_core::metadata::eh_translation::load_eh_translation_file;
 use doujinvault_core::metadata::filename_parser::{
-    infer_artists_from_parent_dir, parse_doujin_filename,
+    infer_artists_from_parent_dir, parse_doujin_filename, split_artist_names,
 };
 use doujinvault_core::metadata::language_tag_to_badge;
-use doujinvault_core::metadata::online_fetcher::{FetchedMetadata, OnlineFetchConfig};
+use doujinvault_core::metadata::offline_db::default_sidecar_path;
+use doujinvault_core::metadata::online_fetcher::{
+    FetchedMetadata, OnlineFetchConfig, has_hanzi, normalize_artists,
+};
 use doujinvault_core::model::{
     AppSettings, LibraryScope, MetadataStatus, ReadingDirection, SortDirection, SortOrder,
     TagInput, TagNamespace, TaxonomyCategory, TaxonomySort, ViewMode, WindowGeometry,
@@ -97,15 +101,54 @@ pub(super) fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> Stri
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum CandidateSearchSource {
+    #[default]
+    Nhentai,
+    EHentai,
+    OfflineDb,
+    Custom,
+}
+
+impl CandidateSearchSource {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Nhentai => "nhentai",
+            Self::EHentai => "E-Hentai",
+            Self::OfflineDb => "離線元資料庫",
+            Self::Custom => "第三方來源",
+        }
+    }
+}
+
+pub(super) struct DetailSearchInputs {
+    pub(super) primary_title: String,
+    pub(super) extra_titles: Vec<String>,
+    pub(super) artists: Vec<String>,
+    pub(super) lang_badge: String,
+    pub(super) suggested_keyword: String,
+}
+
 pub(super) fn resolve_detail_search_inputs(
     detail: &doujinvault_core::model::BookDetail,
-) -> (String, Vec<String>, String) {
-    let mut title = detail.title.clone();
-    let mut artists: Vec<String> = detail
+) -> DetailSearchInputs {
+    let mut primary_title = detail.title.trim().to_string();
+    let mut extra_titles: Vec<String> = Vec::new();
+    let mut push_extra = |t: &str, current_primary: &str| {
+        let trimmed = t.trim();
+        if !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case(current_primary)
+            && !extra_titles.iter().any(|e| e.eq_ignore_ascii_case(trimmed))
+        {
+            extra_titles.push(trimmed.to_string());
+        }
+    };
+
+    let mut raw_artists: Vec<String> = detail
         .tags
         .iter()
         .filter(|t| matches!(t.namespace, TagNamespace::Artist | TagNamespace::Group))
-        .map(|t| t.name.clone())
+        .flat_map(|t| split_artist_names(&t.name))
         .collect();
     let mut lang_badge = detail
         .tags
@@ -118,33 +161,58 @@ pub(super) fn resolve_detail_search_inputs(
         })
         .unwrap_or_default();
 
-    let needs_filename_fallback = matches!(
-        detail.metadata_status,
-        MetadataStatus::Tier0 | MetadataStatus::Unmatched
-    ) && !detail.raw_filename.trim().is_empty();
-    if !needs_filename_fallback {
-        return (title, artists, lang_badge);
+    // Always parse `raw_filename` (even for Tier2 books!) so original Japanese titles,
+    // volume numbers (e.g. `彼女催眠 1`), and original author/circle tags are never lost
+    // when re-matching a previously mis-matched Tier2 book.
+    if !detail.raw_filename.trim().is_empty() {
+        let parsed = parse_doujin_filename(&detail.raw_filename);
+        let parsed_title = parsed.title.trim();
+        if !parsed_title.is_empty() {
+            let prefer_filename_title = matches!(
+                detail.metadata_status,
+                MetadataStatus::Tier0 | MetadataStatus::Unmatched
+            ) || (has_hanzi(parsed_title)
+                && !has_hanzi(&primary_title))
+                || (ends_with_ascii_digit(parsed_title) && !ends_with_ascii_digit(&primary_title));
+            if prefer_filename_title {
+                let prev = std::mem::replace(&mut primary_title, parsed_title.to_string());
+                push_extra(&prev, &primary_title);
+            } else {
+                push_extra(parsed_title, &primary_title);
+            }
+        }
+        raw_artists.extend(parsed.artists);
+        if let Some(group) = parsed.group {
+            raw_artists.push(group);
+        }
+        if lang_badge.is_empty() && !parsed.language_badge.is_empty() {
+            lang_badge = parsed.language_badge;
+        }
     }
 
-    let parsed = parse_doujin_filename(&detail.raw_filename);
-    if !parsed.title.trim().is_empty() {
-        title = parsed.title;
+    push_extra(&detail.title_jp, &primary_title);
+    if !detail.file_path.trim().is_empty() {
+        raw_artists.extend(infer_artists_from_parent_dir(std::path::Path::new(
+            &detail.file_path,
+        )));
     }
-    let mut seen: HashSet<String> = artists.iter().map(|a| a.to_ascii_lowercase()).collect();
-    for artist in parsed.artists.into_iter().chain(parsed.group) {
-        if seen.insert(artist.to_ascii_lowercase()) {
-            artists.push(artist);
-        }
+    let artists = normalize_artists(&raw_artists);
+    let suggested_keyword = primary_title.clone();
+
+    DetailSearchInputs {
+        primary_title,
+        extra_titles,
+        artists,
+        lang_badge,
+        suggested_keyword,
     }
-    for folder_artist in infer_artists_from_parent_dir(std::path::Path::new(&detail.file_path)) {
-        if seen.insert(folder_artist.to_ascii_lowercase()) {
-            artists.push(folder_artist);
-        }
-    }
-    if lang_badge.is_empty() && !parsed.language_badge.is_empty() {
-        lang_badge = parsed.language_badge;
-    }
-    (title, artists, lang_badge)
+}
+
+fn ends_with_ascii_digit(s: &str) -> bool {
+    s.trim_end()
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_ascii_digit())
 }
 
 pub(super) struct ReaderSession {
@@ -270,7 +338,8 @@ pub struct AppController {
     pub(super) last_grid_width: i32,
     pub(super) is_scanning: bool,
     pub(super) scan_cancel: Option<Arc<AtomicBool>>,
-    pub(super) is_offline_matching: bool,
+    pub(super) offline_match_cancel: Option<Arc<AtomicBool>>,
+    pub(super) offline_index_cancel: Option<Arc<AtomicBool>>,
     pub(super) thumb_stats_in_flight: bool,
     pub(super) batch_cancel: Option<Arc<AtomicBool>>,
     pub(super) thumb_rebuild_cancel: Option<Arc<AtomicBool>>,
@@ -294,6 +363,7 @@ pub struct AppController {
     pub(super) detail_thumb_tx: Sender<DetailThumbRequest>,
     pub(super) pending_candidates: Vec<FetchedMetadata>,
     pub(super) pending_candidates_book_id: Option<i64>,
+    pub(super) pending_candidates_source: CandidateSearchSource,
     pub(super) editor_tags: Vec<TagInput>,
     pub(super) editor_ns: TagNamespace,
     pub(super) editor_tag_query: String,
@@ -491,7 +561,8 @@ pub fn init_and_bind(
         last_grid_width: 1120,
         is_scanning: false,
         scan_cancel: None,
-        is_offline_matching: false,
+        offline_match_cancel: None,
+        offline_index_cancel: None,
         thumb_stats_in_flight: false,
         batch_cancel: None,
         thumb_rebuild_cancel: None,
@@ -511,6 +582,7 @@ pub fn init_and_bind(
         detail_thumb_tx,
         pending_candidates: Vec::new(),
         pending_candidates_book_id: None,
+        pending_candidates_source: CandidateSearchSource::Nhentai,
         editor_tags: Vec::new(),
         editor_ns: TagNamespace::Female,
         editor_tag_query: String::new(),
@@ -632,6 +704,15 @@ impl AppController {
             .unwrap_or_else(|| PathBuf::from("batch_match.log"))
     }
 
+    pub(super) fn offline_sidecar_path(&self) -> PathBuf {
+        default_sidecar_path(&self.data_dir)
+    }
+
+    pub(super) fn has_valid_offline_db(&self) -> bool {
+        let p = self.settings.offline_db_path.trim();
+        !p.is_empty() && std::path::Path::new(p).is_file()
+    }
+
     /// Rearm the single-shot idle trim timer on user interaction (0 Hz once trimmed).
     pub(super) fn touch_user_activity(&mut self) {
         self.caches_trimmed_for_idle = false;
@@ -652,7 +733,8 @@ impl AppController {
         let active_job = self.is_scanning
             || self.batch_cancel.is_some()
             || self.thumb_rebuild_cancel.is_some()
-            || self.is_offline_matching;
+            || self.offline_match_cancel.is_some()
+            || self.offline_index_cancel.is_some();
         if active_job {
             self.touch_user_activity();
             return;
@@ -735,6 +817,12 @@ impl AppController {
         if let Some(cancel) = &self.thumb_rebuild_cancel {
             cancel.store(true, Ordering::Release);
         }
+        if let Some(cancel) = &self.offline_match_cancel {
+            cancel.store(true, Ordering::Release);
+        }
+        if let Some(cancel) = &self.offline_index_cancel {
+            cancel.store(true, Ordering::Release);
+        }
 
         self.flush_reader_progress();
         self.reader_gen.advance();
@@ -750,5 +838,60 @@ impl AppController {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_detail_search_inputs;
+    use doujinvault_core::model::{BookDetail, BookFormat, MetadataStatus, Tag, TagNamespace};
+
+    #[test]
+    fn resolve_detail_search_inputs_preserves_raw_filename_volume_and_jp_title_for_tier2_books() {
+        let detail = BookDetail {
+            id: 2187,
+            file_path: r"H:\adult_manga\[乱視と君と。 (santa)] 彼女催眠 1 (C100) [satoritokoishi汉化] [个人重嵌] v2.cbz".to_string(),
+            file_format: BookFormat::Cbz,
+            file_size: 40_000_000,
+            raw_filename: "[乱視と君と。 (santa)] 彼女催眠 1 (C100) [satoritokoishi汉化] [个人重嵌] v2.cbz".to_string(),
+            title: "Kanojo Saimin".to_string(),
+            title_jp: String::new(),
+            page_count: 48,
+            cover_page_index: 0,
+            cover_sha1: "a".repeat(40),
+            thumb_rel_path: String::new(),
+            language_badge: "中".to_string(),
+            rating: 0,
+            last_read_page: 0,
+            last_read_at: None,
+            metadata_status: MetadataStatus::Tier2,
+            source_url: "https://nhentai.net/g/679121/".to_string(),
+            nh_not_found: false,
+            imported_at: 0,
+            tags: vec![
+                Tag {
+                    id: 1,
+                    namespace: TagNamespace::Artist,
+                    name: "santa".to_string(),
+                    name_zh: String::new(),
+                    book_count: 1,
+                },
+                Tag {
+                    id: 2,
+                    namespace: TagNamespace::Language,
+                    name: "chinese".to_string(),
+                    name_zh: "中文".to_string(),
+                    book_count: 1,
+                },
+            ],
+            collection_ids: Vec::new(),
+        };
+
+        let inputs = resolve_detail_search_inputs(&detail);
+        assert_eq!(inputs.primary_title, "彼女催眠 1");
+        assert!(inputs.extra_titles.iter().any(|t| t == "Kanojo Saimin"));
+        assert!(inputs.artists.iter().any(|a| a == "santa"));
+        assert!(inputs.artists.iter().any(|a| a == "乱視と君と。"));
+        assert_eq!(inputs.lang_badge, "中");
     }
 }

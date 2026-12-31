@@ -171,12 +171,13 @@ export component CloseButton inherits Rectangle {
 export component SettingRow inherits HorizontalLayout {
     in property <string> label;
     in property <length> label-width: 132px;
+    in property <LayoutAlignment> content-alignment: LayoutAlignment.start;
 
     height: 36px;
     padding-top: 1px;
     padding-bottom: 1px;
     spacing: 8px;
-    alignment: start;
+    alignment: root.content-alignment;
 
     Text {
         width: root.label-width;

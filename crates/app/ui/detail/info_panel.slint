@@ -110,6 +110,7 @@ export component DetailInfoPanel inherits HorizontalLayout {
     in property <int> rating: 0;
     in property <bool> nh-not-found: false;
     in property <bool> has-content-tags: false;
+    in property <bool> has-offline-db: false;
     in property <int> custom-source-count: 0;
     in property <image> cover;
     in property <[TagGroupData]> tag-groups;
@@ -130,6 +131,7 @@ export component DetailInfoPanel inherits HorizontalLayout {
     callback tag-clicked(string, string, int);
     callback import-by-url(string);
     callback auto-search-match();
+    callback search-offline-db();
     callback search-ehentai();
     callback search-third-party();
     callback open-settings();
@@ -457,8 +459,13 @@ export component DetailInfoPanel inherits HorizontalLayout {
                     height: 34px;
                     spacing: 8px;
                     alignment: start;
+                    if root.has-offline-db : ActionButton {
+                        label: root.is-fetching-meta ? "查詢中..." : "離線庫搜尋";
+                        primary: true;
+                        clicked => { root.search-offline-db(); }
+                    }
                     ActionButton {
-                        label: root.is-fetching-meta ? "查詢中..." : "從 E-Hentai 搜尋（含封面雜湊）";
+                        label: root.is-fetching-meta ? "查詢中..." : "E-Hentai 搜尋（封面雜湊）";
                         primary: false;
                         clicked => { root.search-ehentai(); }
                     }
@@ -547,6 +554,12 @@ export component DetailInfoPanel inherits HorizontalLayout {
                         root.import-by-url(root.quick-url-input);
                     }
                 }
+            }
+
+            if root.has-offline-db : ActionButton {
+                label: root.is-fetching-meta ? "查詢中..." : "離線庫搜尋";
+                primary: false;
+                clicked => { root.search-offline-db(); }
             }
 
             ActionButton {

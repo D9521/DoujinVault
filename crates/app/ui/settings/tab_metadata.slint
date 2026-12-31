@@ -23,6 +23,11 @@ export component SettingsTabMetadata inherits VerticalLayout {
     in property <bool> meta-health-dict-ok: false;
     in property <string> meta-health-offline: "";
     in property <bool> meta-health-offline-ok: false;
+    in property <string> offline-index-status: "";
+    in property <bool> offline-index-ready: false;
+    in property <bool> is-building-offline-index: false;
+    in property <bool> is-offline-matching: false;
+    in property <string> offline-task-status: "";
 
     in-out property <bool> show-add-source: false;
     in-out property <string> new-source-name: "";
@@ -30,6 +35,7 @@ export component SettingsTabMetadata inherits VerticalLayout {
     in-out property <string> new-source-key: "";
 
     callback browse-offline-db();
+    callback toggle-build-offline-index();
     callback run-offline-match();
     callback browse-eh-translation();
     callback apply-eh-translation();
@@ -91,6 +97,7 @@ export component SettingsTabMetadata inherits VerticalLayout {
     SettingRow {
         label: "nhentai API Key";
         label-width: 124px;
+        content-alignment: LayoutAlignment.stretch;
         Rectangle {
             horizontal-stretch: 1;
             background: Tokens.bg-input;
@@ -126,6 +133,7 @@ export component SettingsTabMetadata inherits VerticalLayout {
     SettingRow {
         label: "SauceNAO Key";
         label-width: 124px;
+        content-alignment: LayoutAlignment.stretch;
         Rectangle {
             horizontal-stretch: 1;
             background: Tokens.bg-input;
@@ -157,35 +165,100 @@ export component SettingsTabMetadata inherits VerticalLayout {
         }
     }
 
-    // Offline SQLite dump
-    SettingRow {
-        label: "離線元資料庫";
-        label-width: 124px;
-        Rectangle {
-            horizontal-stretch: 1;
-            background: Tokens.bg-input;
-            border-radius: Tokens.radius-sm;
-            border-width: 1px;
-            border-color: Tokens.border;
-            TextInput {
-                x: 10px;
-                width: parent.width - 20px;
-                height: parent.height;
-                text <=> root.offline-db-path;
-                color: Tokens.text-primary;
-                font-family: Tokens.font-family;
-                font-size: Tokens.font-sm;
-                vertical-alignment: center;
+    // Offline SQLite dump + FTS5 trigram sidecar index & cancellable batch matcher
+    VerticalLayout {
+        spacing: 8px;
+
+        SettingRow {
+            label: "離線元資料庫";
+            label-width: 124px;
+            content-alignment: LayoutAlignment.stretch;
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Tokens.bg-input;
+                border-radius: Tokens.radius-sm;
+                border-width: 1px;
+                border-color: offline-in.has-focus ? Tokens.accent : Tokens.border;
+                if root.offline-db-path == "" : Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: "選擇 E-Hentai api_dump.sqlite（嚴格唯讀，支援封面 SHA-1 與模糊搜尋）";
+                    color: Tokens.text-muted;
+                    font-family: Tokens.font-family;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                offline-in := TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text <=> root.offline-db-path;
+                    color: Tokens.text-primary;
+                    font-family: Tokens.font-family;
+                    font-size: Tokens.font-sm;
+                    vertical-alignment: center;
+                }
+            }
+            OptionPill { label: "瀏覽"; active: false; clicked => { root.browse-offline-db(); } }
+        }
+
+        HorizontalLayout {
+            padding-left: 132px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+
+                if root.offline-index-status != "" : Text {
+                    text: root.offline-index-status;
+                    color: root.offline-index-ready ? #4ADE80 : Tokens.text-muted;
+                    font-family: Tokens.font-family;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    OptionPill {
+                        label: root.is-building-offline-index
+                            ? "停止建置索引"
+                            : (root.offline-index-ready ? "重建模糊索引" : "建置模糊索引");
+                        active: root.is-building-offline-index;
+                        danger: root.is-building-offline-index;
+                        clicked => { root.toggle-build-offline-index(); }
+                    }
+
+                    OptionPill {
+                        label: root.is-offline-matching ? "停止離線秒配" : "離線批量秒配";
+                        active: true;
+                        danger: root.is-offline-matching;
+                        clicked => { root.run-offline-match(); }
+                    }
+                }
+
+                if root.offline-task-status != "" : Text {
+                    text: root.offline-task-status;
+                    color: (root.is-building-offline-index || root.is-offline-matching)
+                        ? Tokens.accent
+                        : Tokens.text-secondary;
+                    font-family: Tokens.font-family;
+                    font-size: 12px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
             }
         }
-        OptionPill { label: "瀏覽"; active: false; clicked => { root.browse-offline-db(); } }
-        OptionPill { label: "離線秒配"; active: true; clicked => { root.run-offline-match(); } }
     }
 
     // EhTagTranslation db.text.json
     SettingRow {
         label: "中文標籤字典";
         label-width: 124px;
+        content-alignment: LayoutAlignment.stretch;
         Rectangle {
             horizontal-stretch: 1;
             background: Tokens.bg-input;
@@ -269,6 +342,7 @@ export component SettingsTabMetadata inherits VerticalLayout {
         if root.proxy-mode == 2 : SettingRow {
             label: "自訂代理網址";
             label-width: 124px;
+            content-alignment: LayoutAlignment.stretch;
             Rectangle {
                 horizontal-stretch: 1;
                 background: Tokens.bg-input;

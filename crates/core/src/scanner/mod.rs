@@ -36,6 +36,8 @@ use thumbs::{compute_cover_sha1, write_webp_thumbnail};
 
 const UPSERT_BATCH_SIZE: usize = 50;
 const MAX_SCAN_DIR_DEPTH: usize = 32;
+const MAX_CACHE_INSPECT_ENTRIES: usize = 64;
+const MAX_HEX_SUBDIR_PROBES: usize = 6;
 
 #[derive(Debug, Clone)]
 pub struct ScanProgress {
@@ -252,7 +254,7 @@ fn discover_in_dir(
     out: &mut Vec<(PathBuf, BookFormat)>,
     cancel: Option<&Arc<AtomicBool>>,
 ) {
-    if depth > MAX_SCAN_DIR_DEPTH || is_cancelled(cancel) {
+    if depth > MAX_SCAN_DIR_DEPTH || is_cancelled(cancel) || is_thumbnail_cache_dir(dir) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -306,6 +308,126 @@ fn discover_in_dir(
     for sub in subdirs {
         discover_in_dir(&sub, depth + 1, out, cancel);
     }
+}
+
+/// Returns `true` when `dir` is a recognizable thumbnail cache folder (such as `.thumbnails`,
+/// LANraragi-style `thumb/00..ff/<40-hex-sha1>.jpg`, or flat `thumbs/<sha1>.webp`) while never
+/// falsely skipping real manga directories that happen to be named `thumb`.
+fn is_thumbnail_cache_dir(dir: &Path) -> bool {
+    let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if name.eq_ignore_ascii_case(".thumbnails") {
+        return true;
+    }
+    let is_thumb_name = name.eq_ignore_ascii_case("thumb")
+        || name.eq_ignore_ascii_case("thumbs")
+        || name.eq_ignore_ascii_case("thumbnail")
+        || name.eq_ignore_ascii_case("thumbnails");
+    if !is_thumb_name {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+
+    let mut hex2_subdirs: Vec<PathBuf> = Vec::new();
+    let mut hash_images = 0usize;
+
+    for entry in entries.flatten().take(MAX_CACHE_INSPECT_ENTRIES) {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let entry_name = entry.file_name().to_string_lossy().into_owned();
+        if is_ignorable_cache_entry(&entry_name) {
+            continue;
+        }
+        if ft.is_dir() {
+            if !is_two_char_hex(&entry_name) {
+                return false;
+            }
+            if hex2_subdirs.len() < MAX_HEX_SUBDIR_PROBES {
+                hex2_subdirs.push(entry.path());
+            }
+            continue;
+        }
+        if ft.is_file() {
+            if is_hex_hash_image_name(&entry_name) {
+                hash_images += 1;
+                continue;
+            }
+            return false;
+        }
+    }
+
+    if !hex2_subdirs.is_empty() {
+        return verify_hex_shard_subdirs(&hex2_subdirs);
+    }
+    hash_images > 0
+}
+
+fn verify_hex_shard_subdirs(subdirs: &[PathBuf]) -> bool {
+    let mut verified_hash_dir = false;
+    for sub in subdirs {
+        match inspect_hex_shard_dir(sub) {
+            ShardDirKind::HashImagesOnly => verified_hash_dir = true,
+            ShardDirKind::Empty => {}
+            ShardDirKind::RegularContent => return false,
+        }
+    }
+    verified_hash_dir
+}
+
+enum ShardDirKind {
+    HashImagesOnly,
+    Empty,
+    RegularContent,
+}
+
+fn inspect_hex_shard_dir(dir: &Path) -> ShardDirKind {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return ShardDirKind::RegularContent;
+    };
+    let mut hash_images = 0usize;
+    for entry in entries.flatten().take(MAX_CACHE_INSPECT_ENTRIES) {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_ignorable_cache_entry(&name) {
+            continue;
+        }
+        if ft.is_file() && is_hex_hash_image_name(&name) {
+            hash_images += 1;
+        } else {
+            return ShardDirKind::RegularContent;
+        }
+    }
+    if hash_images > 0 {
+        ShardDirKind::HashImagesOnly
+    } else {
+        ShardDirKind::Empty
+    }
+}
+
+fn is_ignorable_cache_entry(name: &str) -> bool {
+    name.starts_with('.')
+        || name.eq_ignore_ascii_case("thumbs.db")
+        || name.eq_ignore_ascii_case("desktop.ini")
+}
+
+fn is_two_char_hex(name: &str) -> bool {
+    name.len() == 2 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_hex_hash_image_name(name: &str) -> bool {
+    if !is_valid_archive_image_entry(name) {
+        return false;
+    }
+    let Some(stem) = Path::new(name).file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    matches!(stem.len(), 32 | 40 | 64) && stem.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn read_book_stat(path: &Path, fmt: BookFormat, report: &mut ScanReport) -> Option<(u64, i64)> {

@@ -1,8 +1,11 @@
 //! Query building, reference URL parsing, sanitization, and percent-encoding.
 
+use super::kana::kana_to_romaji_variants;
 use super::{ArtistAliasMap, OnlineReference, is_usable_ascii_artist, push_unique_ci};
 use crate::error::MetadataError;
-use crate::metadata::filename_parser::{extract_title_preserving_inner_brackets, is_cjk};
+use crate::metadata::filename_parser::{
+    extract_title_preserving_inner_brackets, is_cjk, split_artist_names, to_halfwidth_ascii,
+};
 
 /// Returns `true` when an error is caused by invalid local proxy configuration and cannot succeed
 /// for any remaining book in a batch run.
@@ -92,13 +95,45 @@ fn parse_ehentai_reference(trimmed: &str) -> Option<OnlineReference> {
     })
 }
 
+/// Split multi-author strings (`shuffle、kozi`, `A / B`, `A×B`, `A x B`), normalize fullwidth
+/// ASCII to halfwidth, and deduplicate case-insensitively.
+pub fn normalize_artists(artists: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in artists {
+        let half = normalize_fullwidth_text(raw);
+        for name in split_artist_names(&half) {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                push_unique_ci(&mut out, trimmed.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Normalize fullwidth ASCII letters/digits/punctuation and ideographic spaces to halfwidth ASCII
+/// (e.g. `ＱＰ！` -> `QP!`) while preserving CJK characters.
+pub fn normalize_fullwidth_text(raw: &str) -> String {
+    let mapped: String = raw.chars().map(to_halfwidth_ascii).collect();
+    collapse_whitespace(&mapped)
+}
+
+/// Multi-tier recall query plan: high-precision primary queries followed by progressively
+/// relaxed fallback queries (subtitle/volume stripped, censored-char core segment, split authors).
+#[derive(Debug, Clone, Default)]
+pub(super) struct RecallQueryPlan {
+    pub(super) primary: Vec<String>,
+    pub(super) relaxed: Vec<String>,
+}
+
 /// Build prioritized search queries while preserving meaningful in-title brackets
 /// (such as `推しの【センシティブな】本。`), handling bilingual separators (`|`, `｜`, ` - `, ` _ `),
 /// and adding series-stem and artist/circle fallbacks.
 pub fn build_smart_queries(title: &str, artists: &[String]) -> Vec<String> {
+    let normalized_artists = normalize_artists(artists);
     let (core, secondary_half) = split_and_clean_search_title(title);
-    let primary_artist = artists.first().map(|s| s.trim()).filter(|s| !s.is_empty());
-    let secondary_artist = artists.get(1).map(|s| s.trim()).filter(|s| !s.is_empty());
+    let primary_artist = normalized_artists.first().map(String::as_str);
+    let secondary_artist = normalized_artists.get(1).map(String::as_str);
 
     let mut queries = Vec::new();
     if let Some(artist) = primary_artist
@@ -124,18 +159,122 @@ pub fn build_smart_queries(title: &str, artists: &[String]) -> Vec<String> {
         push_unique_ci(&mut queries, format!("{core} {alt_artist}"));
     }
 
-    let raw_trimmed = title.trim();
+    let raw_trimmed = normalize_fullwidth_text(title);
     if queries.is_empty() && !raw_trimmed.is_empty() {
-        push_unique_ci(&mut queries, raw_trimmed.to_string());
+        push_unique_ci(&mut queries, raw_trimmed);
     }
     queries.truncate(4);
     queries
+}
+
+/// Build a two-tier recall plan for nhentai: high-precision primary queries plus relaxed
+/// fallback queries (censored-character clean segments, subtitle/volume trimming, extra titles,
+/// and split co-authors) invoked only when primary queries fail to produce a confirmed match.
+pub(super) fn build_recall_query_plan(
+    title: &str,
+    extra_titles: &[String],
+    artists: &[String],
+) -> RecallQueryPlan {
+    let norm_artists = normalize_artists(artists);
+    let (core, secondary_half) = split_and_clean_search_title(title);
+    let mut plan = RecallQueryPlan::default();
+
+    if core.chars().count() >= 5 {
+        push_unique_ci(&mut plan.primary, core.clone());
+        if let Some(artist) = norm_artists.first() {
+            push_unique_ci(&mut plan.primary, format!("{core} {artist}"));
+        }
+    } else {
+        if let Some(artist) = norm_artists.first()
+            && !core.is_empty()
+        {
+            push_unique_ci(&mut plan.primary, format!("{core} {artist}"));
+        }
+        if !core.is_empty() {
+            push_unique_ci(&mut plan.primary, core.clone());
+        }
+    }
+
+    let split_mixed = insert_cjk_ascii_spaces(&core);
+    if !split_mixed.is_empty() && split_mixed != core {
+        push_unique_ci(&mut plan.primary, split_mixed);
+    }
+
+    append_relaxed_variants(&core, secondary_half.as_deref(), &norm_artists, &mut plan);
+    for extra in extra_titles {
+        let (extra_core, extra_alt) = split_and_clean_search_title(extra);
+        if extra_core.chars().count() >= 3
+            && !plan
+                .primary
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&extra_core))
+        {
+            push_unique_ci(&mut plan.relaxed, extra_core.clone());
+            append_relaxed_variants(&extra_core, extra_alt.as_deref(), &[], &mut plan);
+        }
+    }
+
+    if plan.primary.is_empty() {
+        let raw_trimmed = normalize_fullwidth_text(title);
+        if !raw_trimmed.is_empty() {
+            push_unique_ci(&mut plan.primary, raw_trimmed);
+        }
+    }
+    plan.primary.truncate(3);
+    plan.relaxed.truncate(5);
+    plan
+}
+
+fn append_relaxed_variants(
+    core: &str,
+    secondary_half: Option<&str>,
+    artists: &[String],
+    plan: &mut RecallQueryPlan,
+) {
+    let mut push_relaxed = |cand: String| {
+        if !cand.is_empty() && !plan.primary.iter().any(|p| p.eq_ignore_ascii_case(&cand)) {
+            push_unique_ci(&mut plan.relaxed, cand);
+        }
+    };
+
+    if let Some(clean_seg) = extract_censored_clean_segment(core) {
+        push_relaxed(clean_seg);
+    }
+    if let Some(main_head) = strip_subtitle_tail(core) {
+        push_relaxed(main_head.clone());
+        if let Some(head_series) = strip_trailing_volume_marker(&main_head) {
+            push_relaxed(head_series);
+        }
+    }
+    if let Some(series_stem) = strip_trailing_volume_marker(core) {
+        push_relaxed(series_stem);
+    }
+    if let Some(short_head) = extract_long_title_head_clause(core) {
+        push_relaxed(short_head);
+    }
+    let unbracketed = replace_inner_brackets_with_spaces(core);
+    if !unbracketed.is_empty() && unbracketed != core {
+        push_relaxed(unbracketed);
+    }
+    if let Some(alt) = secondary_half
+        && alt.chars().count() >= 3
+    {
+        push_relaxed(alt.to_string());
+    }
+    for alt_artist in artists.iter().skip(1).take(2) {
+        if !core.is_empty() {
+            push_relaxed(format!("{core} {alt_artist}"));
+        }
+    }
 }
 
 fn append_stem_and_variant_queries(core: &str, queries: &mut Vec<String>) {
     let split_mixed = insert_cjk_ascii_spaces(core);
     if !split_mixed.is_empty() && split_mixed != core {
         push_unique_ci(queries, split_mixed);
+    }
+    if let Some(clean_seg) = extract_censored_clean_segment(core) {
+        push_unique_ci(queries, clean_seg);
     }
     if let Some(series_stem) = strip_trailing_volume_marker(core) {
         push_unique_ci(queries, series_stem);
@@ -155,16 +294,42 @@ fn append_stem_and_variant_queries(core: &str, queries: &mut Vec<String>) {
     }
 }
 
+/// Extract the longest clean contiguous phrase from a title containing censorship markers
+/// (`○`, `〇`, `●`, `◯`, `◎`, `×`, `＊`, `*`), e.g. `おま●こには勝てなかったよ` -> `には勝てなかったよ`.
+pub fn extract_censored_clean_segment(title: &str) -> Option<String> {
+    if !title.chars().any(is_censor_char) {
+        return None;
+    }
+    title
+        .split(is_censor_char)
+        .map(str::trim)
+        .filter(|seg| seg.chars().count() >= 4)
+        .max_by_key(|seg| {
+            let cjk_count = seg.chars().filter(|&c| is_cjk(c)).count();
+            (cjk_count, seg.chars().count())
+        })
+        .map(ToString::to_string)
+}
+
+pub(super) fn is_censor_char(c: char) -> bool {
+    matches!(
+        c,
+        '○' | '〇' | '●' | '◯' | '◎' | '×' | '✕' | '✖' | '＊' | '*'
+    )
+}
+
 /// Sanitize a free-text query before sending to nhentai `/api/v2/search`.
 /// Critically replaces `-` so nhentai does NOT interpret `-word` as an exclusion operator,
-/// and inserts spaces at CJK<->ASCII boundaries (e.g. `東方陵辱14` -> `東方陵辱 14`) so
-/// nhentai's search index matches CJK titles glued to numbers/letters.
+/// normalizes fullwidth ASCII (`ＱＰ` -> `QP`), strips censorship placeholders,
+/// and inserts spaces at CJK<->ASCII boundaries (e.g. `東方陵辱14` -> `東方陵辱 14`).
 pub fn sanitize_nhentai_text_query(raw: &str) -> String {
-    let cleaned: String = raw
+    let half = normalize_fullwidth_text(raw);
+    let cleaned: String = half
         .chars()
         .map(|c| match c {
-            '-' | '_' | '～' | '~' | '―' | '─' | '❤' | '♥' | '♡' | '★' | '☆' | '♪' | '♂' | '♀'
-            | '○' | '〇' | '●' | '…' | '・' | '·' => ' ',
+            '-' | '_' | '!' | '?' | '～' | '~' | '―' | '─' | '❤' | '♥' | '♡' | '★' | '☆' | '♪'
+            | '♂' | '♀' | '…' | '・' | '·' => ' ',
+            other if is_censor_char(other) => ' ',
             other => other,
         })
         .collect();
@@ -182,13 +347,17 @@ pub(super) fn build_pages_clause(local_pages: u32) -> Option<String> {
 }
 
 /// Build structured nhentai tag + page-range queries (`artist:"..." pages:>=lo pages:<=hi`)
-/// that bypass nhentai's CJK full-text tokenization flaws.
+/// that bypass nhentai's CJK full-text tokenization flaws. Supports split multi-authors
+/// (`shuffle、kozi`), raw Japanese artist/circle + page-range queries (rescuing irregular
+/// Romaji spellings like `きょくちょ` -> `Kyockcho` or `ビフィダス` -> `Bifidus`),
+/// and pure-Rust Kana -> Hepburn Romaji fallback when no learned alias exists.
 pub fn build_nhentai_structured_queries(
     artists: &[String],
     aliases: Option<&ArtistAliasMap>,
     local_pages: u32,
 ) -> Vec<String> {
-    if artists.is_empty() {
+    let norm_artists = normalize_artists(artists);
+    if norm_artists.is_empty() {
         return Vec::new();
     }
     let Some(pages_clause) = build_pages_clause(local_pages) else {
@@ -196,21 +365,16 @@ pub fn build_nhentai_structured_queries(
     };
 
     let mut out = Vec::new();
-    for (ns, term) in resolve_structured_artist_terms(artists, aliases) {
-        let q = format!("{} {pages_clause}", format_nh_tag_filter(ns, &term));
+    for (ns, term) in resolve_structured_artist_terms(&norm_artists, aliases) {
+        let q = if ns.is_empty() {
+            format!("{term} {pages_clause}")
+        } else {
+            format!("{} {pages_clause}", format_nh_tag_filter(ns, &term))
+        };
         push_unique_ci(&mut out, q);
     }
 
-    if out.is_empty()
-        && let Some(first) = artists.first()
-    {
-        let clean = sanitize_nhentai_text_query(first);
-        if clean.chars().count() >= 2 {
-            push_unique_ci(&mut out, format!("{clean} {pages_clause}"));
-        }
-    }
-
-    out.truncate(2);
+    out.truncate(4);
     out
 }
 
@@ -218,26 +382,57 @@ fn resolve_structured_artist_terms(
     artists: &[String],
     aliases: Option<&ArtistAliasMap>,
 ) -> Vec<(&'static str, String)> {
-    let mut terms = Vec::new();
+    let mut terms: Vec<(&'static str, String)> = Vec::new();
+    let mut seen_terms: Vec<String> = Vec::new();
+    let mut push_term = |ns: &'static str, term: String| {
+        let key = format!("{ns}:{}", term.to_ascii_lowercase());
+        if !term.is_empty() && !seen_terms.iter().any(|s| s == &key) {
+            seen_terms.push(key);
+            terms.push((ns, term));
+        }
+    };
+
     if let Some(map) = aliases {
-        for romaji_artist in map.resolve_romaji_artists(artists).into_iter().take(2) {
-            terms.push(("artist", romaji_artist));
+        for romaji_artist in map.resolve_learned_artist_aliases(artists) {
+            push_term("artist", romaji_artist);
         }
-        if let Some(romaji_group) = map.resolve_romaji_groups(artists).into_iter().next() {
-            terms.push(("group", romaji_group));
+        for romaji_group in map.resolve_romaji_groups(artists).into_iter().take(2) {
+            push_term("group", romaji_group);
         }
-        return terms;
     }
 
     for name in artists {
         let trimmed = name.trim();
         if is_usable_ascii_artist(trimmed) {
-            terms.push(("artist", trimmed.to_ascii_lowercase()));
-            if terms.len() >= 2 {
-                break;
+            push_term("artist", trimmed.to_ascii_lowercase());
+            continue;
+        }
+        let has_learned = aliases.is_some_and(|m| m.has_learned_alias(trimmed));
+        if !has_learned {
+            // Raw CJK/Kana artist/circle text matches nhentai's `japanese_title` verbatim even
+            // when the artist's Romaji tag uses an irregular spelling (e.g. `きょくちょ` -> `kyockcho`).
+            let raw_clean = sanitize_nhentai_text_query(trimmed);
+            if raw_clean.chars().count() >= 2 {
+                push_term("", raw_clean);
+            }
+            for romaji in kana_to_romaji_variants(trimmed).into_iter().take(1) {
+                if is_usable_ascii_artist(&romaji) {
+                    push_term("artist", romaji);
+                }
             }
         }
     }
+
+    // If a second ASCII entry is actually a circle name (e.g. `[yogurt (ビフィダス)]`),
+    // include a bare name fallback so it matches `group:yogurt` as well as `artist:yogurt`.
+    for name in artists.iter().skip(1) {
+        let trimmed = name.trim();
+        if is_usable_ascii_artist(trimmed) {
+            push_term("", trimmed.to_ascii_lowercase());
+        }
+    }
+
+    terms.truncate(4);
     terms
 }
 
@@ -251,7 +446,7 @@ fn format_nh_tag_filter(ns: &str, name: &str) -> String {
 }
 
 fn strip_subtitle_tail(title: &str) -> Option<String> {
-    for sep in ['～', '~', '―', '─'] {
+    for sep in ['～', '~', '―', '─', '：', ':'] {
         if let Some((head, _)) = title.split_once(sep) {
             let clean = head.trim();
             if clean.chars().count() >= 4 && clean.len() < title.len() {
@@ -315,10 +510,10 @@ pub(super) fn split_and_clean_search_title(raw: &str) -> (String, Option<String>
         .or_else(|| body.split_once(" _ "))
         .map_or((body.as_str(), None), |(a, b)| (a, Some(b)));
 
-    let clean_primary = collapse_whitespace(first);
+    let clean_primary = normalize_fullwidth_text(first);
     let clean_secondary = second
         .map(extract_title_preserving_inner_brackets)
-        .map(|s| collapse_whitespace(&s))
+        .map(|s| normalize_fullwidth_text(&s))
         .filter(|s| !s.is_empty() && s != &clean_primary);
 
     (clean_primary, clean_secondary)

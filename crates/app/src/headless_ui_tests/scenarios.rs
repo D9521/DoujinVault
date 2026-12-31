@@ -584,6 +584,23 @@ pub(super) fn verify_unified_detail_scroll(
     ui.set_detail_file_size("42.8 MB".into());
     ui.set_detail_format_badge("CBZ".into());
     ui.set_detail_imported_date("2026-12-19".into());
+    ui.set_detail_has_content_tags(false);
+    ui.set_detail_nh_not_found(true);
+    ui.set_detail_has_offline_db(true);
+    let detail_offline_960 = render_window_frame(sw, 960, 620);
+    assert!(
+        detail_offline_960
+            .iter()
+            .any(|p| p.r > 40 || p.g > 40 || p.b > 40)
+    );
+    if let Some(dir) = out_dir {
+        write_bmp_rgb(
+            &dir.join("detail_offline_banner_960x620.bmp"),
+            960,
+            620,
+            &detail_offline_960,
+        );
+    }
     ui.set_detail_has_content_tags(true);
     ui.set_detail_nh_not_found(false);
     ui.set_detail_cover(models::decoded_to_slint_image(&make_solid_page(
@@ -676,7 +693,11 @@ pub(super) fn verify_unified_detail_scroll(
     }
 }
 
-pub(super) fn verify_v1_1_ux_views(ui: &MainWindow, sw: &Rc<MinimalSoftwareWindow>) {
+pub(super) fn verify_v1_1_ux_views(
+    ui: &MainWindow,
+    sw: &Rc<MinimalSoftwareWindow>,
+    out_dir: Option<&Path>,
+) {
     // 1. Library onboarding + FilterChips + BatchBar at 1360x860 & 960x620
     ui.set_show_settings(false);
     ui.set_show_duplicates(false);
@@ -722,18 +743,41 @@ pub(super) fn verify_v1_1_ux_views(ui: &MainWindow, sw: &Rc<MinimalSoftwareWindo
     ui.set_reader_show_drawer(false);
     ui.set_reader_end_of_book_prompt(slint::SharedString::new());
 
-    // 3. Duplicates Dialog & Settings Metadata Readiness Card at 960x620
+    // 3. Duplicates Dialog & Settings Metadata Readiness Card + Offline Index Controls at 960x620
     ui.set_active_view(0);
     ui.set_show_settings(true);
     ui.set_settings_active_tab(3);
     ui.set_settings_meta_health_api("nhentai API Key 已填入".into());
     ui.set_settings_meta_health_api_ok(true);
+    ui.set_settings_meta_health_dict("中文標籤字典已就緒（已載入 24,500 筆詞條）".into());
+    ui.set_settings_meta_health_dict_ok(true);
+    ui.set_settings_meta_health_offline(
+        r"離線元資料庫已就緒：E:\api_dump.sqlite（模糊索引已就緒 · 2564325 筆）".into(),
+    );
+    ui.set_settings_meta_health_offline_ok(true);
+    ui.set_settings_offline_db(r"E:\api_dump.sqlite".into());
+    ui.set_settings_offline_index_ready(true);
+    ui.set_settings_offline_index_status(
+        "模糊索引已就緒：已索引 2564325 筆畫廊（本地索引 210 MB，單本離線搜尋 < 50ms）".into(),
+    );
+    ui.set_settings_offline_task_status(
+        "離線秒配完成：掃描 425 本未匹配，補齊 280 本（SHA-1: 190 / 標題: 60 / 模糊: 30），耗時 3.2 秒"
+            .into(),
+    );
     let settings_meta = render_window_frame(sw, 960, 620);
     assert!(
         settings_meta
             .iter()
             .any(|p| p.r > 40 || p.g > 40 || p.b > 40)
     );
+    if let Some(dir) = out_dir {
+        write_bmp_rgb(
+            &dir.join("settings_tab3_offline_960x620.bmp"),
+            960,
+            620,
+            &settings_meta,
+        );
+    }
 
     ui.set_show_settings(false);
     ui.set_show_duplicates(true);
@@ -848,4 +892,164 @@ pub(super) fn verify_v1_1_ux_views(ui: &MainWindow, sw: &Rc<MinimalSoftwareWindo
     let tax_ctx = render_window_frame(sw, 960, 620);
     assert!(tax_ctx.iter().any(|p| p.r > 40 || p.g > 40 || p.b > 40));
     ui.set_taxonomy_ctx_visible(false);
+}
+
+pub(super) fn verify_candidate_picker_modal(
+    ui: &MainWindow,
+    sw: &Rc<MinimalSoftwareWindow>,
+    out_dir: Option<&Path>,
+) {
+    ui.set_show_settings(false);
+    ui.set_show_duplicates(false);
+    ui.set_detail_show_manual_editor(false);
+    ui.set_active_view(1);
+    ui.set_detail_title("彼女催眠 1".into());
+    ui.set_detail_candidate_search_query("彼女催眠 1".into());
+    ui.set_detail_candidate_source_label("nhentai".into());
+    ui.set_detail_is_fetching(false);
+
+    let sample_candidates = vec![
+        crate::CandidateItem {
+            index: 0,
+            source_name: "nhentai".into(),
+            confidence: 100,
+            language_badge: "中".into(),
+            visual_verified: true,
+            tags_hydrated: true,
+            title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin [Chinese] [Digital]".into(),
+            title_jp: "[乱視と君と。 (santa)] 彼女催眠 [中国翻訳] [DL版]".into(),
+            page_count: 48,
+            source_url: "https://nhentai.net/g/519736/".into(),
+            tag_preview:
+                "artist:santa, group:ranshi to kimi to., language:chinese, female:mind control"
+                    .into(),
+        },
+        crate::CandidateItem {
+            index: 1,
+            source_name: "nhentai".into(),
+            confidence: 94,
+            language_badge: "日".into(),
+            visual_verified: true,
+            tags_hydrated: true,
+            title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin [Digital]".into(),
+            title_jp: "[乱視と君と。 (santa)] 彼女催眠 [DL版]".into(),
+            page_count: 48,
+            source_url: "https://nhentai.net/g/519700/".into(),
+            tag_preview: "artist:santa, group:ranshi to kimi to., language:japanese".into(),
+        },
+        crate::CandidateItem {
+            index: 2,
+            source_name: "nhentai".into(),
+            confidence: 88,
+            language_badge: "英".into(),
+            visual_verified: false,
+            tags_hydrated: true,
+            title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin [English]".into(),
+            title_jp: String::new().into(),
+            page_count: 48,
+            source_url: "https://nhentai.net/g/519712/".into(),
+            tag_preview: "artist:santa, language:english, language:translated".into(),
+        },
+        crate::CandidateItem {
+            index: 3,
+            source_name: "nhentai".into(),
+            confidence: 38,
+            language_badge: "中".into(),
+            visual_verified: false,
+            tags_hydrated: false,
+            title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin 2 [Chinese]".into(),
+            title_jp: "[乱視と君と。 (santa)] 彼女催眠 2 [中国翻訳]".into(),
+            page_count: 46,
+            source_url: "https://nhentai.net/g/560001/".into(),
+            tag_preview: String::new().into(),
+        },
+        crate::CandidateItem {
+            index: 4,
+            source_name: "nhentai".into(),
+            confidence: 38,
+            language_badge: "中".into(),
+            visual_verified: false,
+            tags_hydrated: false,
+            title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin 3 [Chinese]".into(),
+            title_jp: "[乱視と君と。 (santa)] 彼女催眠 3 [中国翻訳]".into(),
+            page_count: 50,
+            source_url: "https://nhentai.net/g/610002/".into(),
+            tag_preview: String::new().into(),
+        },
+        crate::CandidateItem {
+            index: 5,
+            source_name: "nhentai".into(),
+            confidence: 38,
+            language_badge: "中".into(),
+            visual_verified: false,
+            tags_hydrated: false,
+            title: "[Ranshi to Kimi to. (santa)] Kanojo Saimin 4 [Chinese] [Digital]".into(),
+            title_jp: "[乱視と君と。 (santa)] 彼女催眠 4 [中国翻訳] [DL版]".into(),
+            page_count: 48,
+            source_url: "https://nhentai.net/g/679121/".into(),
+            tag_preview: String::new().into(),
+        },
+    ];
+
+    ui.set_detail_candidates(slint::ModelRc::new(slint::VecModel::from(
+        sample_candidates,
+    )));
+    ui.set_detail_candidates_expanded(false);
+    ui.set_detail_show_candidates(true);
+
+    let collapsed_1360 = render_window_frame(sw, 1360, 860);
+    let collapsed_960 = render_window_frame(sw, 960, 620);
+    assert!(
+        collapsed_1360
+            .iter()
+            .any(|p| p.r > 40 || p.g > 40 || p.b > 40)
+    );
+    assert!(
+        collapsed_960
+            .iter()
+            .any(|p| p.r > 40 || p.g > 40 || p.b > 40)
+    );
+
+    // Toggle expand-all and verify rendered modal visibly updates (header, footer button, list)
+    ui.set_detail_candidates_expanded(true);
+    let expanded_1360 = render_window_frame(sw, 1360, 860);
+    let expanded_960 = render_window_frame(sw, 960, 620);
+    assert_ne!(
+        collapsed_1360, expanded_1360,
+        "expanding candidate picker at 1360x860 must visibly update rendered frame"
+    );
+    assert_ne!(
+        collapsed_960, expanded_960,
+        "expanding candidate picker at 960x620 must visibly update rendered frame"
+    );
+
+    if let Some(dir) = out_dir {
+        write_bmp_rgb(
+            &dir.join("candidate_picker_collapsed_1360x860.bmp"),
+            1360,
+            860,
+            &collapsed_1360,
+        );
+        write_bmp_rgb(
+            &dir.join("candidate_picker_expanded_1360x860.bmp"),
+            1360,
+            860,
+            &expanded_1360,
+        );
+        write_bmp_rgb(
+            &dir.join("candidate_picker_collapsed_960x620.bmp"),
+            960,
+            620,
+            &collapsed_960,
+        );
+        write_bmp_rgb(
+            &dir.join("candidate_picker_expanded_960x620.bmp"),
+            960,
+            620,
+            &expanded_960,
+        );
+    }
+
+    ui.set_detail_candidates_expanded(false);
+    ui.set_detail_show_candidates(false);
 }

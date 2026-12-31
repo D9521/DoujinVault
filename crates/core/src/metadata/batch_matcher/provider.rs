@@ -7,8 +7,8 @@ use crate::metadata::filename_parser::normalize_title;
 use crate::metadata::online_fetcher::{
     ArtistAliasMap, CoverFingerprint, EhLinkLookup, FetchedMetadata, MatchContext,
     OnlineFetchConfig, build_agent, fetch_ehentai_gdata, lookup_ehentai_links_with_agent,
-    score_candidate_detailed, search_by_cover_saucenao_with_agent, smart_search_nhentai_with_agent,
-    sort_candidates_prefer_hanzi, verify_candidates_visually,
+    normalize_artists, rerank_candidates, search_by_cover_saucenao_with_agent,
+    smart_search_nhentai_with_agent, sort_candidates_prefer_hanzi, verify_candidates_visually,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -375,23 +375,22 @@ impl LiveMetadataProvider<'_> {
         }
         let mut list = fetch_ehentai_gdata(agent, &lookup.pairs, self.cfg.interval_preset, cancel)?;
         let local_norm = normalize_title(title);
+        let norm_artists = normalize_artists(artists);
         let score_ctx = MatchContext {
             local_title_norm: &local_norm,
             local_pages,
-            local_artists: artists,
+            local_artists: &norm_artists,
             local_lang,
             hash_matched: lookup.hash_matched,
         };
-        for item in &mut list {
-            item.confidence = score_candidate_detailed(item, &score_ctx);
-        }
+        rerank_candidates(&mut list, &score_ctx, &[]);
         if let Some(fp) = local_cover
             && !lookup.hash_matched
-            && !list.iter().any(|c| c.confidence >= 78)
+            && !list.iter().any(|c| c.confidence >= 88)
         {
             verify_candidates_visually(agent, fp, &mut list, local_pages, local_lang, cancel);
+            sort_candidates_prefer_hanzi(&mut list, local_lang);
         }
-        sort_candidates_prefer_hanzi(&mut list, local_lang);
         list.truncate(3);
         Ok(list)
     }
@@ -475,10 +474,11 @@ fn score_window_candidates(
         .zip(per_book_links)
         .map(|((book, prof), link_res)| {
             let lookup = link_res?;
+            let norm_artists = normalize_artists(&prof.artists);
             let ctx = MatchContext {
                 local_title_norm: &prof.title_norm,
                 local_pages: book.page_count,
-                local_artists: &prof.artists,
+                local_artists: &norm_artists,
                 local_lang: &prof.language_badge,
                 hash_matched: lookup.hash_matched,
             };
@@ -489,13 +489,10 @@ fn score_window_candidates(
                     let url = format!("https://e-hentai.org/g/{gid}/{tok}/");
                     by_url.get(&url).cloned()
                 })
-                .map(|mut m| {
-                    m.confidence = score_candidate_detailed(&m, &ctx);
-                    m
-                })
                 .collect();
+            rerank_candidates(&mut cands, &ctx, &[]);
             if !lookup.hash_matched
-                && !cands.iter().any(|c| c.confidence >= 78)
+                && !cands.iter().any(|c| c.confidence >= 88)
                 && let Some(dir) = thumbs_dir
                 && !book.thumb_rel_path.trim().is_empty()
                 && let Some(fp) = CoverFingerprint::from_file(&dir.join(&book.thumb_rel_path))
@@ -508,8 +505,8 @@ fn score_window_candidates(
                     &prof.language_badge,
                     cancel,
                 );
+                sort_candidates_prefer_hanzi(&mut cands, &prof.language_badge);
             }
-            sort_candidates_prefer_hanzi(&mut cands, &prof.language_badge);
             cands.truncate(3);
             Ok(cands)
         })

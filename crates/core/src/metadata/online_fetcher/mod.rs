@@ -12,10 +12,12 @@
 
 mod ehentai;
 mod http;
+mod kana;
 mod nhentai;
 mod parsers;
 mod parsers_custom;
 mod query;
+mod rerank;
 mod scoring;
 mod visual;
 
@@ -24,11 +26,13 @@ mod tests;
 
 pub use ehentai::{
     fetch_ehentai_gdata_batch, lookup_ehentai_links, search_custom_source,
-    search_ehentai_candidates, search_ehentai_candidates_with_cover,
-    search_ehentai_candidates_with_options,
+    search_ehentai_by_keyword, search_ehentai_candidates, search_ehentai_candidates_interactive,
+    search_ehentai_candidates_with_cover, search_ehentai_candidates_with_options,
 };
 pub use http::{sleep_cancelable, test_network_connectivity};
+pub use kana::{kana_to_romaji, kana_to_romaji_variants};
 pub use nhentai::{
+    NhentaiSearchRequest, search_nhentai_by_keyword, search_nhentai_interactive,
     smart_search_nhentai, smart_search_nhentai_with_aliases, smart_search_nhentai_with_cover,
     smart_search_nhentai_with_options,
 };
@@ -38,9 +42,11 @@ pub use parsers::{
 };
 pub use parsers_custom::parse_custom_source_json;
 pub use query::{
-    build_nhentai_structured_queries, build_smart_queries, extract_nhentai_id, format_auth_header,
-    is_config_fatal_error, parse_online_reference, sanitize_nhentai_text_query,
+    build_nhentai_structured_queries, build_smart_queries, extract_censored_clean_segment,
+    extract_nhentai_id, format_auth_header, is_config_fatal_error, normalize_artists,
+    normalize_fullwidth_text, parse_online_reference, sanitize_nhentai_text_query,
 };
+pub use rerank::rerank_candidates;
 pub use scoring::{
     candidate_has_hanzi, has_hanzi, score_candidate, score_candidate_detailed,
     sort_candidates_prefer_hanzi,
@@ -50,6 +56,12 @@ pub use visual::{CoverFingerprint, VisualMatchScore};
 pub(crate) use ehentai::{fetch_ehentai_gdata, lookup_ehentai_links_with_agent};
 pub(crate) use http::build_agent;
 pub(crate) use nhentai::smart_search_nhentai_with_agent;
+pub(crate) use rerank::{
+    PoolIdfIndex, TitleEvaluation, VolumeRelation, canonical_title_norm, check_volume_relation,
+    continuous_page_score, evaluate_title_piece, extract_weighted_features, fold_hanzi_char,
+    fold_hanzi_variants, is_volume_one_equivalent, split_bilingual_pieces,
+};
+pub(crate) use scoring::language_priority_rank;
 pub(crate) use visual::{search_saucenao_by_cover, verify_candidates_visually};
 
 use crate::error::MetadataError;
@@ -107,7 +119,16 @@ pub struct FetchedMetadata {
     pub source_name: String,
     pub language_badge: String,
     pub confidence: u8,
+    pub visual_verified: bool,
     pub tags: Vec<TagInput>,
+}
+
+impl FetchedMetadata {
+    /// Returns `true` when this candidate came from a nhentai search listing without full
+    /// gallery tags hydrated yet and should be fetched via `/api/v2/galleries/{id}` before apply.
+    pub fn needs_tag_hydration(&self) -> bool {
+        self.tags.is_empty() && extract_nhentai_id(&self.source_url).is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -135,27 +156,46 @@ pub struct ArtistAliasMap {
 }
 
 impl ArtistAliasMap {
+    pub(super) fn has_learned_alias(&self, name: &str) -> bool {
+        let key = name.trim().to_ascii_lowercase();
+        !key.is_empty()
+            && (self.artist_aliases.contains_key(&key) || self.group_aliases.contains_key(&key))
+    }
+
+    pub(super) fn resolve_learned_artist_aliases(&self, local_names: &[String]) -> Vec<String> {
+        let normalized = normalize_artists(local_names);
+        collect_alias_matches(&self.artist_aliases, &normalized)
+    }
+
     pub fn resolve_romaji_artists(&self, local_names: &[String]) -> Vec<String> {
-        let mut out = collect_alias_matches(&self.artist_aliases, local_names);
-        for name in local_names {
+        let normalized = normalize_artists(local_names);
+        let mut out = collect_alias_matches(&self.artist_aliases, &normalized);
+        for name in &normalized {
             let trimmed = name.trim();
             if is_usable_ascii_artist(trimmed) {
                 push_unique_ci(&mut out, trimmed.to_ascii_lowercase());
+            } else if !self.has_learned_alias(trimmed) {
+                for romaji in kana_to_romaji_variants(trimmed) {
+                    if is_usable_ascii_artist(&romaji) {
+                        push_unique_ci(&mut out, romaji);
+                    }
+                }
             }
         }
         out
     }
 
     pub fn resolve_romaji_groups(&self, local_names: &[String]) -> Vec<String> {
-        collect_alias_matches(&self.group_aliases, local_names)
+        let normalized = normalize_artists(local_names);
+        collect_alias_matches(&self.group_aliases, &normalized)
     }
 
     pub fn expand_artists(&self, local_names: &[String]) -> Vec<String> {
-        let mut out: Vec<String> = local_names.to_vec();
+        let mut out = normalize_artists(local_names);
         for extra in self
-            .resolve_romaji_artists(local_names)
+            .resolve_romaji_artists(&out)
             .into_iter()
-            .chain(self.resolve_romaji_groups(local_names))
+            .chain(self.resolve_romaji_groups(&out))
         {
             push_unique_ci(&mut out, extra);
         }

@@ -118,6 +118,11 @@ export component SettingsOverlay inherits Rectangle {
     in property <bool> meta-health-dict-ok: false;
     in property <string> meta-health-offline: "";
     in property <bool> meta-health-offline-ok: false;
+    in property <string> offline-index-status: "";
+    in property <bool> offline-index-ready: false;
+    in property <bool> is-building-offline-index: false;
+    in property <bool> is-offline-matching: false;
+    in property <string> offline-task-status: "";
 
     // Tab 4: Remote LAN Web / OPDS (#18)
     in-out property <bool> lan-server-enabled: false;
@@ -155,6 +160,7 @@ export component SettingsOverlay inherits Rectangle {
     callback toggle-rebuild-thumbs();
     callback cleanup-orphan-thumbs();
     callback browse-offline-db();
+    callback toggle-build-offline-index();
     callback run-offline-match();
     callback browse-eh-translation();
     callback apply-eh-translation();
@@ -328,11 +334,17 @@ export component SettingsOverlay inherits Rectangle {
                             meta-health-dict-ok: root.meta-health-dict-ok;
                             meta-health-offline: root.meta-health-offline;
                             meta-health-offline-ok: root.meta-health-offline-ok;
+                            offline-index-status: root.offline-index-status;
+                            offline-index-ready: root.offline-index-ready;
+                            is-building-offline-index: root.is-building-offline-index;
+                            is-offline-matching: root.is-offline-matching;
+                            offline-task-status: root.offline-task-status;
                             show-add-source <=> root.show-add-source;
                             new-source-name <=> root.new-source-name;
                             new-source-url <=> root.new-source-url;
                             new-source-key <=> root.new-source-key;
                             browse-offline-db => { root.browse-offline-db(); }
+                            toggle-build-offline-index => { root.toggle-build-offline-index(); }
                             run-offline-match => { root.run-offline-match(); }
                             browse-eh-translation => { root.browse-eh-translation(); }
                             apply-eh-translation => { root.apply-eh-translation(); }

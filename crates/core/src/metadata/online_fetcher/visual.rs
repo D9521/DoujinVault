@@ -18,7 +18,7 @@ use std::sync::atomic::AtomicBool;
 
 const MAX_LOCAL_COVER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REMOTE_THUMB_BYTES: u64 = 512 * 1024;
-const MAX_VISUAL_CHECKS_PER_BOOK: usize = 6;
+const MAX_VISUAL_CHECKS_PER_BOOK: usize = 8;
 const SAUCENAO_MIN_SIMILARITY: f32 = 74.0;
 const SAUCENAO_UPLOAD_MAX_WIDTH: u32 = 280;
 
@@ -196,15 +196,19 @@ pub(crate) fn verify_candidates_visually(
         if is_cancelled(cancel) {
             break;
         }
-        let url = candidates[idx].cover_url.clone();
+        let Some(url) = candidates.get(idx).map(|c| c.cover_url.clone()) else {
+            continue;
+        };
         let Some(remote_fp) = fetch_remote_cover_fingerprint(agent, &url) else {
             continue;
         };
         let vis = local_cover.compare(&remote_fp);
-        if vis.is_strong_match {
-            let boosted =
-                score_visual_verified(&candidates[idx], vis.similarity, local_pages, local_lang);
-            candidates[idx].confidence = candidates[idx].confidence.max(boosted);
+        if vis.is_strong_match
+            && let Some(cand) = candidates.get_mut(idx)
+        {
+            let boosted = score_visual_verified(cand, vis.similarity, local_pages, local_lang);
+            cand.confidence = cand.confidence.max(boosted);
+            cand.visual_verified = true;
             verified_hits += 1;
         }
     }

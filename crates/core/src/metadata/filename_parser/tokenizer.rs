@@ -254,12 +254,40 @@ pub(super) fn parse_circle_and_artists(raw: &str) -> (Option<String>, Vec<String
     (None, split_artists(raw))
 }
 
-pub(super) fn split_artists(raw: &str) -> Vec<String> {
-    raw.split([',', '、', '，', '&', '＆'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .collect()
+pub fn split_artists(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for piece in raw.split([',', '、', '，', '&', '＆', '/', '／', '×']) {
+        for sub in split_whitespace_x(piece) {
+            let trimmed = sub.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Split co-author pairs joined by whitespace-surrounded `x` / `X` (e.g. `alpha x beta`)
+/// without breaking single names that contain the letter `x` (e.g. `x-ration`, `rex`).
+fn split_whitespace_x(piece: &str) -> Vec<String> {
+    let tokens: Vec<&str> = piece.split_whitespace().collect();
+    if tokens.len() < 3 {
+        return vec![piece.to_string()];
+    }
+    let mut groups: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for tok in tokens {
+        if tok.eq_ignore_ascii_case("x") && !current.is_empty() {
+            groups.push(current.join(" "));
+            current.clear();
+        } else {
+            current.push(tok);
+        }
+    }
+    if !current.is_empty() {
+        groups.push(current.join(" "));
+    }
+    groups
 }
 
 pub(super) fn strip_known_extension(name: &str) -> &str {
@@ -325,7 +353,7 @@ pub(super) fn dedup_tags(tags: &mut Vec<TagInput>) {
     tags.retain(|t| seen.insert((t.namespace, t.name.clone())));
 }
 
-pub(super) fn to_halfwidth_ascii(c: char) -> char {
+pub(crate) fn to_halfwidth_ascii(c: char) -> char {
     match c {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32((c as u32) - 0xFEE0).unwrap_or(c),
         '\u{3000}' => ' ',
